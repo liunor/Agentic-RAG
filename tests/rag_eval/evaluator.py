@@ -87,6 +87,30 @@ class AbstractRAGRunner(ABC):
 # 内置 RAG Runner（对接现有 EmeiKnowledgeBase + PDF chain）
 # =====================================================================
 
+class FullRAGRunner(AbstractRAGRunner):
+    """运行实际 RAG 子图及最终生成，返回门控采用的证据。"""
+
+    def __init__(self, query_type: str = "mixed"):
+        self.query_type = query_type
+
+    async def run(self, question: str) -> Tuple[str, List[dict]]:
+        from server.agent.graph import rag_subgraph_app
+        from server.agent.nodes.synthesizer import synthesizer_node
+        state = await rag_subgraph_app.ainvoke({
+            "query": question, "user_query": question, "query_type": self.query_type,
+            "enable_web_search": False, "rag_context": [], "visited_nodes": [],
+            "rag_trajectory": [], "leap_count": 0, "rag_loop_count": 0,
+            "supplement_added_count": 1,
+        })
+        evidence = state.get("rag_final_result", "")
+        result = await synthesizer_node({
+            "user_query": question, "messages": [], "long_term_profile": {},
+            "is_chat_only": False, "session_id": "rag-evaluation", "disable_memory_write": True,
+            "tasks": {1: {"step": 1, "description": question, "agent": "rag_agent", "result": evidence}},
+        })
+        return result["final_answer"], [{"chunk_id": "final_context", "text": evidence, "metadata": {"rag_trajectory": state.get("rag_trajectory", []), "raw_evidence": state.get("active_context", []), "final_generation_context": evidence, "generation_messages": result.get("generation_messages", [])}}]
+
+
 class EmeiRAGRunner(AbstractRAGRunner):
     """
     对接现有 Emei RAG 系统的 Runner（通用 md/word 知识库）。
@@ -210,9 +234,11 @@ class RAGEvaluator:
 
             # ---- Step 1: 运行 RAG 系统，获取实际结果 --------------------
             try:
-                answer, retrieved_chunks = await self.rag_runner.run(sample.question)
-                sample.actual_answer = answer
-                sample.retrieved_chunks = retrieved_chunks
+                if not getattr(self.rag_runner, "preserves_judgments", False):
+                    answer, retrieved_chunks = await self.rag_runner.run(sample.question)
+                    sample.actual_answer = answer
+                    sample.retrieved_chunks = retrieved_chunks
+                    sample.fact_judgments = []
             except Exception as e:
                 logger.error(f"  RAG 运行失败: {e}")
                 sample.actual_answer = f"[RAG 运行错误: {e}]"

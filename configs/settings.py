@@ -1,4 +1,5 @@
 import yaml
+import json
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from llama_index.embeddings.openai import OpenAIEmbedding
 from pathlib import Path
@@ -237,7 +238,23 @@ class Settings(BaseSettings):
                 "qa_nodes": 5,
             },
         }
-        return self._deep_merge(defaults, conf)
+        merged = self._deep_merge(defaults, conf)
+        knowledge = self.knowledge_config
+        merged["splitter"]["chunk_size"] = int(knowledge.get("knowledge.max_chars", merged["splitter"]["chunk_size"]))
+        merged["splitter"]["chunk_overlap"] = round(
+            merged["splitter"]["chunk_size"] * float(knowledge.get("knowledge.overlap_ratio", 0.15))
+        )
+        return merged
+
+    @property
+    def knowledge_config(self) -> dict:
+        """Persisted controls exposed by the migrated knowledge configuration page."""
+        path = self.BASE_DIR / "storage" / "platform_knowledge_config.json"
+        try:
+            values = json.loads(path.read_text(encoding="utf-8"))
+            return values if isinstance(values, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
 
     @property
     def rag_fact_config(self):
@@ -278,6 +295,8 @@ class Settings(BaseSettings):
             "pdf_top_k": 6,
             "include_pdf_in_confidence": False,
             "enable_dimension_gap_check": True,
+            "top_k": int(self.knowledge_config.get("knowledge.top_k", 5)),
+            "rerank_enabled": bool(self.knowledge_config.get("knowledge.rerank_enabled", True)),
         }
         return self._deep_merge(defaults, conf)
 

@@ -240,6 +240,7 @@ def _context_item_length(item: dict) -> int:
 def apply_context_budget(
     context_items: Iterable[dict],
     max_chars: int,
+    formatter=None,
 ) -> tuple[List[dict], int]:
     """
     最终生成前的统一预算：
@@ -270,13 +271,13 @@ def apply_context_budget(
     )
 
     for index, item in ordered:
-        length = _context_item_length(item)
+        length = len(formatter([item])) + (5 if selected_indices else 0) if formatter else _context_item_length(item)
         if used + length > max_chars:
             continue
         selected_indices.add(index)
         used += length
 
-    if not selected_indices:
+    if not selected_indices and formatter is None:
         # 预算极小时至少保留最高优先级的第一条，避免空上下文
         first = ordered[0][0]
         selected_indices.add(first)

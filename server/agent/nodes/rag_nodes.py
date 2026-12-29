@@ -245,6 +245,8 @@ def _collect_deterministic_context(nodes: list) -> tuple[List[dict], Dict[str, f
                     "fact_type": fact.fact_type,
                     "node_id": fact.node_id or node.node_id,
                     "doc_id": _doc_id_from_metadata(metadata),
+                    "scoring_method": fact.scoring_method,
+                    "ner_backend": fact.ner_backend,
                 }
             )
 
@@ -462,8 +464,8 @@ async def rag_retrieve_node(state: RagInternalState) -> dict:
         retrieval_nodes = await asyncio.to_thread(
             kb_handler.retrieve_with_rerank,
             query,
-            20,
-            10,
+            max(1, min(20, int(settings.rag_fact_config.get("top_k", 5)))),
+            max(1, min(20, int(settings.rag_fact_config.get("top_k", 5)))),
             query_type,
             **({"trace_groups": groups} if groups is not None else {}),
         )
@@ -476,6 +478,7 @@ async def rag_retrieve_node(state: RagInternalState) -> dict:
         record("retrieval", query, task=state.get("task_id"), reason=retrieval_error,
                round=state.get("rag_loop_count", 0) + 1,
                groups=[] if retrieval_error else list(groups.values()))
+    retrieval_trace = {"stage": "retrieval", "nodes": [{"node_id": n.node_id, "score": n.score, "metadata": dict(n.node.metadata)} for n in retrieval_nodes], "leaf_cosines": raw_scores.copy()}
     # PDF 独立索引也并入确定性检索：相似度进入 P_conf，原文事实进入 H_facts。
     try:
         pdf_context, pdf_scores = await _collect_pdf_context(query, cfg)
@@ -665,6 +668,7 @@ async def rag_retrieve_node(state: RagInternalState) -> dict:
             "has_deep_read": has_deep_read,
             "has_key_facts": state.get("has_key_facts", False) or has_key_facts,
             "raw_dense_scores": raw_scores,
+            "rag_trajectory": [retrieval_trace],
         }
 
     except Exception as e:
@@ -682,6 +686,7 @@ async def rag_retrieve_node(state: RagInternalState) -> dict:
             "rag_loop_count": state.get("rag_loop_count", 0) + 1,
             "has_key_facts": state.get("has_key_facts", False) or has_key_facts,
             "raw_dense_scores": raw_scores,
+            "rag_trajectory": [retrieval_trace],
         }
     finally:
         reset_request_parent_facts(parent_token)
@@ -728,13 +733,12 @@ async def grader_node(state: RagInternalState) -> dict:
     # 多子任务时各自补自己的缺失实体，不跨子任务混用 ΔE。
     entity_query = query
     max_context_chars = int(cfg.get("max_context_chars", 12000))
-    rag_context, selected_chars = apply_context_budget(
-        state.get("rag_context", []),
+    rag_context, _ = apply_context_budget(
+        state.get("active_context", state.get("rag_context", [])) if state.get("leap_count", 0) else state.get("rag_context", []),
         max_context_chars,
+        formatter=format_context,
     )
-    context_str = format_context(rag_context)
-    if max_context_chars > 0 and len(context_str) > max_context_chars:
-        context_str = context_str[:max_context_chars] + "\n...[上下文已按预算截断]"
+    context_str = format_context(rag_context) if rag_context else ""
     final_context_chars = len(context_str)
     context_text = "\n".join(
         str(item.get("content") or "") for item in rag_context if isinstance(item, dict)
@@ -768,7 +772,7 @@ async def grader_node(state: RagInternalState) -> dict:
                penalty=float(cfg.get("lambda_conf", 1.0)),
                low=float(cfg.get("tau_low", 0.55)), high=float(cfg.get("tau_high", 0.75)),
                reason={"high": "置信度达标，无需补召回", "low": "置信度过低，转入降级回答"}.get(band, ""),
-               removed=context_char_length(state.get("rag_context", [])) - selected_chars)
+               removed=max(0, context_char_length(state.get("rag_context", [])) - context_char_length(rag_context)))
 
     def record_final():
         if current_trace.get() is None:
@@ -797,6 +801,8 @@ async def grader_node(state: RagInternalState) -> dict:
             "confidence_band": band,
             "final_context_chars": final_context_chars,
             "rag_final_result": context_str,
+            "active_context": rag_context,
+            "rag_trajectory": [{"stage": "gate", "confidence": confidence.score, "band": band, "context": rag_context}],
         }
 
     if band == "low":
@@ -805,6 +811,8 @@ async def grader_node(state: RagInternalState) -> dict:
             f"var={confidence.variance:.4f} conf={confidence.score:.3f} → 降级"
         )
         return {
+            "active_context": rag_context,
+            "rag_trajectory": [{"stage": "gate", "confidence": confidence.score, "band": band, "context": rag_context}],
             "rag_judgement_passed": False,
             "rag_judgement_reason": (
                 f"检索置信度 {confidence.score:.3f} 低于下限，当前上下文不足以形成可核查结论。"
@@ -853,6 +861,8 @@ async def grader_node(state: RagInternalState) -> dict:
             "confidence_band": band,
             "final_context_chars": final_context_chars,
             "rag_final_result": context_str,
+            "active_context": rag_context,
+            "rag_trajectory": [{"stage": "gate", "confidence": confidence.score, "band": band, "missing_entities": [], "context": rag_context}],
         }
 
     print(
@@ -870,6 +880,8 @@ async def grader_node(state: RagInternalState) -> dict:
         ),
         "rag_missing_entity": first_missing,
         "missing_entities": missing_entities,
+        "active_context": rag_context,
+        "rag_trajectory": [{"stage": "gate", "confidence": confidence.score, "band": band, "missing_entities": missing_entities, "context": rag_context}],
         "confidence_score": confidence.score,
         "confidence_band": band,
         "rag_final_result": "",
@@ -907,19 +919,8 @@ async def graph_leap_node(state: RagInternalState) -> dict:
 
     print(f"\n[Supplement] 系统接管：按缺失实体 {entities} 执行确定性 BM25 补召回...")
 
-    context_items = state.get("rag_context", [])
-    current_length = context_char_length(context_items)
+    context_items = state.get("active_context", state.get("rag_context", []))
     max_chars = int(cfg.get("max_context_chars", 12000))
-    if current_length >= max_chars:
-        record("skip", query, task=task, reason="上下文预算已用尽，未执行补召回")
-        return {
-            "supplement_added_count": 0,
-            "supplemented_node_ids": [],
-            "rag_missing_entity": "",
-            "rag_judgement_reason": (
-                f"上下文长度 {current_length} 已达到上限 {max_chars}，停止补召回。"
-            ),
-        }
 
     existing_ids = {
         str(item.get("node_id"))
@@ -977,15 +978,9 @@ async def graph_leap_node(state: RagInternalState) -> dict:
             }
         )
 
-    # 预算控制：按字符近似，超出上限的尾部条目丢弃
-    accepted: List[dict] = []
-    running = current_length
-    for entry in new_entries:
-        entry_len = len(entry["content"])
-        if running + entry_len > max_chars:
-            break
-        accepted.append(entry)
-        running += entry_len
+    # 与门控共用完整格式化预算，补充线索可替换低优先级摘要。
+    selected, _ = apply_context_budget(context_items + new_entries, max_chars, formatter=format_context)
+    accepted = [entry for entry in new_entries if any(entry is item for item in selected)]
 
     if current_trace.get() is not None:
         scores = {(r.get("node_id"), r.get("entity")): r.get("score") for r in results}
@@ -1009,6 +1004,8 @@ async def graph_leap_node(state: RagInternalState) -> dict:
     return {
         # 只返回新增条目；rag_context 使用 operator.add，不能返回整条旧上下文
         "rag_context": accepted,
+        "active_context": selected,
+        "rag_trajectory": [{"stage": "supplement", "entities": entities, "candidates": results, "accepted": accepted, "context": selected}],
         "leap_count": state.get("leap_count", 0) + 1,
         "supplement_added_count": added_count,
         "supplemented_node_ids": node_ids,
@@ -1031,8 +1028,9 @@ async def force_prompt_node(state: RagInternalState) -> dict:
     user_query = state.get("user_query") or query
     max_chars = int(settings.rag_fact_config.get("max_context_chars", 12000))
     rag_context_list, _ = apply_context_budget(
-        state.get("rag_context", []),
-        max_chars,
+        state.get("active_context", state.get("rag_context", [])),
+        max(1, max_chars - len("【本地碎片积累】\n")) if max_chars > 0 else max_chars,
+        formatter=format_context,
     )
     context_str = format_context(rag_context_list)
 
@@ -1051,9 +1049,9 @@ async def force_prompt_node(state: RagInternalState) -> dict:
     else:
         print("[Force Prompt] 联网功能已关闭，仅基于本地知识强行交卷。")
 
-    combined_context = f"【本地碎片积累】\n{context_str}{web_res}"
-    if max_chars > 0 and len(combined_context) > max_chars:
-        combined_context = combined_context[:max_chars] + "\n...[上下文已按预算截断]"
+    combined_context = f"【本地碎片积累】\n{context_str}"
+    if max_chars <= 0 or len(combined_context) + len(web_res) <= max_chars:
+        combined_context += web_res
     record("fallback", query, task=state.get("task_id"), context=combined_context)
     final_context_chars = len(combined_context)
     print(f"[Force Prompt] final context={final_context_chars} chars")
@@ -1078,6 +1076,8 @@ async def force_prompt_node(state: RagInternalState) -> dict:
         return {
             "rag_final_result": response.content,
             "final_context_chars": final_context_chars,
+            "active_context": rag_context_list,
+            "rag_trajectory": [{"stage": "force_prompt", "context": rag_context_list, "input": combined_context}],
         }
     except Exception as e:
         print(f"[Force Prompt] 总结失败: {e}")
@@ -1086,4 +1086,6 @@ async def force_prompt_node(state: RagInternalState) -> dict:
                 f"由于检索多次未果且总结出错，仅能提供原始碎片：{context_str[:400]}..."
             ),
             "final_context_chars": final_context_chars,
+            "active_context": rag_context_list,
+            "rag_trajectory": [{"stage": "force_prompt", "context": rag_context_list, "input": combined_context}],
         }

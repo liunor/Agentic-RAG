@@ -52,6 +52,9 @@ class EvalSample(BaseModel):
     question: str
     ground_truth: str                           # 标准参考答案
     reference_chunks: List[ReferenceChunk] = Field(default_factory=list)
+    # 人工标注事实及人工审核结果；缺少审核时不产生准确率。
+    reference_facts: List[dict] = Field(default_factory=list)
+    fact_judgments: List[dict] = Field(default_factory=list)
 
     # PDF 专项字段
     eval_type: Literal["text", "table", "chart", "ocr", "mixed"] = "text"

@@ -125,6 +125,10 @@ async def rag_agent_node(state: AgentState, config: RunnableConfig) -> dict:
         try:
             final_rag_state = await rag_subgraph_app.ainvoke(initial_rag_state, config=config)
             rag_final_answer = final_rag_state.get("rag_final_result", "未找到结果")
+            print(
+                f"[Wrapper] 任务 {step_id} 最终上下文长度: "
+                f"{final_rag_state.get('final_context_chars', 0)} chars"
+            )
         except Exception as e:
             rag_final_answer = f"知识库检索过程发生异常: {str(e)}"
 

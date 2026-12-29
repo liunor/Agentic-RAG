@@ -66,6 +66,7 @@ async def main():
         action="store_true",
         help="启用关键事实保留率评测（价格/时间/地点/政策/数量锚点）",
     )
+    parser.add_argument("--full-rag", action="store_true", help="运行实际 RAG 子图和最终生成")
     parser.add_argument(
         "--query-type",
         choices=["micro", "macro", "mixed", "compressed"],
@@ -116,6 +117,9 @@ async def main():
     if args.no_run:
         logger.info("跳过 RAG 运行（--no-run 模式）")
         runner = _NoOpRunner()
+    elif args.full_rag:
+        from tests.rag_eval.evaluator import FullRAGRunner
+        runner = FullRAGRunner(query_type=args.query_type)
     elif args.pdf:
         logger.info("使用 PDF RAG Runner")
         from tests.rag_eval.evaluator import PDFRAGRunner
@@ -155,6 +159,7 @@ async def main():
 
 
 class _NoOpRunner:
+    preserves_judgments = True
     """跳过 RAG 运行的占位 Runner（已有 actual_answer 时使用）"""
     async def run(self, question: str):
         return "", []

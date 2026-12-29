@@ -38,6 +38,9 @@ EMBED_EXCLUDED_KEYS: List[str] = [
     "fact_slices",
     "_raw_dense_score",
     "_child_raw_scores",
+    "_retrieval_trace",
+    "_child_retrieval_trace",
+    "_fact_extraction_error",
 ]
 
 # V_llm：隐藏关键词、事实维度标签等结构化检索特征，避免 Token 膨胀；
@@ -55,6 +58,9 @@ LLM_EXCLUDED_KEYS: List[str] = [
     "fact_slices",
     "_raw_dense_score",
     "_child_raw_scores",
+    "_retrieval_trace",
+    "_child_retrieval_trace",
+    "_fact_extraction_error",
 ]
 
 

@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from redis.asyncio import Redis
 from server.agent.graph import build_agent
+from server.platform_api import router as platform_router, verify_token
 from langgraph.checkpoint.redis.aio import AsyncRedisSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
@@ -47,6 +48,7 @@ async def lifespan(app: FastAPI):
         raise e
 
 app = FastAPI(title="慧聚石榴 API", lifespan=lifespan)
+app.include_router(platform_router, prefix="/api/v1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -55,6 +57,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def platform_auth(request: Request, call_next):
+    path = request.url.path
+    public_paths = {
+        "/api/v1/system/auth/login",
+        "/api/v1/system/auth/captcha/get",
+        "/api/v1/system/auth/token/refresh",
+        "/api/v1/system/param/info",
+        "/api/v1/system/versions/published",
+    }
+    if path.startswith("/api/v1/") and path not in public_paths:
+        authorization = request.headers.get("authorization", "")
+        token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
+        if not verify_token(token):
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(status_code=401, content={"code": 401, "message": "登录已过期，请重新登录", "data": None})
+    return await call_next(request)
 
 
 class ChatRequest(BaseModel):
