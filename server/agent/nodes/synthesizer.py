@@ -97,12 +97,16 @@ async def synthesizer_node(state: AgentState) -> dict:
         print("\n" + "=" * 60)
         print("[Synthesizer] 流式回复生成完毕！")
 
-        threading.Thread(target=save_memory_background, args=(query, final_answer, session_id)).start()
+        if not state.get("disable_memory_write", False):
+            threading.Thread(target=save_memory_background, args=(query, final_answer, session_id)).start()
 
-        return {
+        output = {
             "final_answer": final_answer,
             "messages": [{"role": "assistant", "content": final_answer}]
         }
+        if state.get("disable_memory_write", False):
+            output["generation_messages"] = [{"role": m.type, "content": m.content} for m in prompt.format_messages(query=query)]
+        return output
 
     except Exception as e:
         print(f"\n[Synthesizer] 生成异常: {e}")

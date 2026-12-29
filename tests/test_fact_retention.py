@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from server.knowledge_base.fact_extractor import (  # noqa: E402
     classify_text_dimensions,
     entity_match,
     extract_entities,
+    get_ner_backend_info,
     primary_dimension,
     score_candidates,
     select_top_k_facts,
@@ -106,6 +108,16 @@ def test_strict_scoring_does_not_silently_fallback():
         strict_scoring=False,
     )
     assert facts and facts[0].scoring_method == "lexical_fallback"
+
+
+def test_live_pretrained_ner_if_configured():
+    """设置 NER_BACKEND=spacy|transformers 时用于真实模型验收。"""
+    backend = os.getenv("NER_BACKEND", "").strip().lower()
+    if backend not in {"spacy", "transformers"}:
+        return
+    info = get_ner_backend_info()
+    assert info["pretrained"] is True, info
+    assert ":" in info["backend"], info
 
 
 def test_pretrained_ner_backend_hook():

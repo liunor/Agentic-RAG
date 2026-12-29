@@ -84,6 +84,7 @@ class RagInternalState(TypedDict):
     # ==== RAG 检索数据池 ====
     visited_nodes: Annotated[List[str], merge_unique_list]  # Context Tracker
     rag_context: Annotated[List[dict], operator.add]        # 判官通过的有效片段
+    active_context: List[dict]                              # 门控实际采用的证据
     rag_trajectory: Annotated[List[dict], operator.add]     # 工具调用流水
     rag_judgement_passed: bool                              # 判官是否通过 (控制路由)
     rag_judgement_reason: str                               # 判官打回理由 (用于反思)

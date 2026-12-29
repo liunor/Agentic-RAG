@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -60,12 +61,18 @@ class Entity:
 #   transformers: pip install transformers torch
 _PRETRAINED_NER = None
 _PRETRAINED_NER_LOADED = False
+_NER_LAST_FAILED = ContextVar("ner_last_failed", default=False)
 
 
 def _load_pretrained_ner():
     global _PRETRAINED_NER, _PRETRAINED_NER_LOADED
     if _PRETRAINED_NER_LOADED:
-        return _PRETRAINED_NER
+        if (_PRETRAINED_NER is None
+                and os.getenv("NER_STRICT", "0").lower() in ("1", "true", "yes")
+                and os.getenv("NER_BACKEND", "auto").lower() in ("spacy", "transformers")):
+            _PRETRAINED_NER_LOADED = False
+        else:
+            return _PRETRAINED_NER
 
     _PRETRAINED_NER_LOADED = True
     backend = os.getenv("NER_BACKEND", "auto").strip().lower()
@@ -104,6 +111,7 @@ def _load_pretrained_ner():
             return _PRETRAINED_NER
     except Exception as e:
         if os.getenv("NER_STRICT", "0").lower() in ("1", "true", "yes"):
+            _PRETRAINED_NER_LOADED = False
             raise RuntimeError(f"预训练 NER 加载失败（NER_STRICT）: {e}") from e
         print(f"[NER] 预训练 NER 加载失败，回退规则/jieba: {e}")
 
@@ -159,6 +167,9 @@ def _pretrained_entities(text: str) -> List[Entity]:
                     )
                 )
     except Exception as e:
+        _NER_LAST_FAILED.set(True)
+        if os.getenv("NER_STRICT", "0").lower() in ("1", "true", "yes"):
+            raise RuntimeError(f"预训练 NER 推理失败（NER_STRICT）: {e}") from e
         print(f"[NER] 预训练 NER 推理失败，回退规则: {e}")
     return entities
 
@@ -166,7 +177,7 @@ def _pretrained_entities(text: str) -> List[Entity]:
 def get_ner_backend_info() -> Dict[str, Any]:
     """记录本次实际使用的 NER 后端，便于验收审计。"""
     loaded = _load_pretrained_ner()
-    if loaded:
+    if loaded and not _NER_LAST_FAILED.get():
         kind, model_name, _ = loaded
         return {
             "backend": f"pretrained:{kind}:{model_name}",
@@ -558,15 +569,19 @@ def score_candidates(
             sims = [lexical_similarity(query, sentence) for sentence in sentences]
             scoring_method = "lexical_fallback"
 
-    ner_backend = get_ner_backend_info()["backend"]
     facts: List[FactSlice] = []
     for item, sentence, sim in zip(items, sentences, sims):
         if not sentence.strip():
             continue
-        dimensions = classify_text_dimensions(sentence)
-        if not dimensions:
-            dimensions = classify_text_dimensions(query)
-        density = entity_match(sentence, dimensions, density_scale=density_scale)
+        token = _NER_LAST_FAILED.set(False)
+        try:
+            dimensions = classify_text_dimensions(sentence)
+            if not dimensions:
+                dimensions = classify_text_dimensions(query)
+            density = entity_match(sentence, dimensions, density_scale=density_scale)
+            ner_backend = get_ner_backend_info()["backend"]
+        finally:
+            _NER_LAST_FAILED.reset(token)
         score = float(alpha) * sim + float(beta) * density
         fact_type = primary_dimension(dimensions)
         facts.append(

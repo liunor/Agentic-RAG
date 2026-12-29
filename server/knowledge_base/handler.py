@@ -260,7 +260,8 @@ class EmeiKnowledgeBase:
             return []
 
         cfg = settings.rag_fact_config
-        cache_key = (query_str, int(top_k), int(rerank_top_n), query_type)
+        cache_key = (query_str, int(top_k), int(rerank_top_n), query_type,
+                     json.dumps(cfg, sort_keys=True, ensure_ascii=False, default=str))
         if use_cache and cache_key in self._retrieval_cache:
             return list(self._retrieval_cache[cache_key])
 
@@ -298,26 +299,38 @@ class EmeiKnowledgeBase:
         # S23：两路各取 top_k，融合后仍必须截断到统一的命中集，
         # 否则两路不重叠时会得到 2*top_k 个候选，S24/S31 口径不一致。
         fused_nodes = fused_nodes[: max(1, int(top_k))]
+        rank_trace = {
+            n.node_id: {"rrf_score": n.score, "rrf_rank": i + 1}
+            for i, n in enumerate(fused_nodes)
+        }
+        for name, nodes in (("dense_rank", dense_nodes), ("sparse_rank", sparse_nodes)):
+            for i, node in enumerate(nodes):
+                if node.node_id in rank_trace:
+                    rank_trace[node.node_id][name] = i + 1
         if not fused_nodes:
             return []
 
         # ==== 4) 重排：默认只改顺序，不改变专利 S23 的 RRF 命中集 ====
-        try:
-            preserve_membership = bool(
-                cfg.get("rerank_preserve_membership", True)
-            )
-            reranker = DashScopeRerank(
-                model=settings.reranker_llm["model_id"],
-                api_key=settings.reranker_llm["api_key"],
-                top_n=len(fused_nodes) if preserve_membership else rerank_top_n,
-            )
-            reranked_nodes = reranker.postprocess_nodes(
-                fused_nodes,
-                query_str=query_str,
-            )
-        except Exception as e:
-            print(f"[Handler] 重排失败，保留 RRF 结果: {e}")
+        preserve_membership = bool(cfg.get("rerank_preserve_membership", True))
+        if not bool(settings.knowledge_config.get("knowledge.rerank_enabled", True)):
             reranked_nodes = list(fused_nodes)
+        else:
+            try:
+                preserve_membership = bool(
+                    cfg.get("rerank_preserve_membership", True)
+                )
+                reranker = DashScopeRerank(
+                    model=settings.reranker_llm["model_id"],
+                    api_key=settings.reranker_llm["api_key"],
+                    top_n=len(fused_nodes) if preserve_membership else rerank_top_n,
+                )
+                reranked_nodes = reranker.postprocess_nodes(
+                    fused_nodes,
+                    query_str=query_str,
+                )
+            except Exception as e:
+                print(f"[Handler] 重排失败，保留 RRF 结果: {e}")
+                reranked_nodes = list(fused_nodes)
 
         if not reranked_nodes:
             # 重排器异常返回空时，保留 RRF 命中集，不能丢候选
@@ -343,6 +356,7 @@ class EmeiKnowledgeBase:
             seen_node_ids.add(node_id)
             node_copy = copy.deepcopy(node_with_score.node)
             node_copy.metadata.pop("_raw_dense_score", None)
+            node_copy.metadata["_retrieval_trace"] = json.dumps(rank_trace.get(node_id, {}))
             isolated_nodes.append(
                 NodeWithScore(node=node_copy, score=node_with_score.score)
             )
@@ -422,9 +436,13 @@ class EmeiKnowledgeBase:
                     facts = []
             except FactScoringError as e:
                 print(f"[Fold] 句向量评分失败，保留叶子不折叠: {e}")
+                for hit in parent_map[parent_id]:
+                    hit.node.metadata["_fact_extraction_error"] = str(e)
                 facts = []
             except Exception as e:
                 print(f"[Fold] 事实抽取异常，保留叶子不折叠: {e}")
+                for hit in parent_map[parent_id]:
+                    hit.node.metadata["_fact_extraction_error"] = str(e)
                 facts = []
 
             # 专利 S25 的前置条件：折叠替换前必须已经绑定事实。
@@ -454,6 +472,7 @@ class EmeiKnowledgeBase:
                 parent_copy.metadata["section_summary"] = summary
 
             parent_copy.metadata["key_facts"] = serialize_facts(facts)
+            parent_copy.metadata["_child_retrieval_trace"] = json.dumps({n.node_id: json.loads(n.node.metadata.get("_retrieval_trace", "{}")) for n in parent_map[parent_id]})
             parent_copy.metadata["bubbled_snippets"] = format_facts(facts)
             parent_copy.metadata["parent_id"] = ""
             parent_copy.metadata["fact_tags"] = dimensions_to_str(
