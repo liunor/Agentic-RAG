@@ -53,7 +53,8 @@ def _db() -> sqlite3.Connection:
 
 
 def _envelope(data: Any = None, message: str = "ok") -> dict[str, Any]:
-    return {"code": 200, "message": message, "data": data}
+    # 前端 ResultEnum.SUCCESS = 0，且成功提示读取 msg 字段。
+    return {"code": 0, "msg": message, "data": data}
 
 
 def issue_token(username: str) -> str:
@@ -206,6 +207,8 @@ async def current_user_info() -> dict[str, Any]:
         {"id": 100, "name": "知识库", "title": "知识库", "type": 1, "icon": "ri:book-open-line", "order": 1, "route_name": "Knowledge", "route_path": "/knowledge", "component_path": "/index/index", "always_show": True, "children": [
             {"id": 101, "parent_id": 100, "name": "制度检索", "title": "制度检索", "type": 2, "icon": "ri:file-search-line", "order": 1, "permission": "module_knowledge:regulation_search:view", "route_name": "KnowledgeRegulationSearch", "route_path": "regulation-search", "component_path": "module_knowledge/regulation_search/index", "keep_alive": True},
             {"id": 102, "parent_id": 100, "name": "配置中心", "title": "配置中心", "type": 2, "icon": "ri:tools-line", "order": 2, "permission": "module_knowledge:config:view", "route_name": "KnowledgeConfig", "route_path": "config", "component_path": "module_knowledge/config/index", "keep_alive": True},
+            {"id": 103, "parent_id": 100, "name": "指标总览", "title": "指标总览", "type": 2, "icon": "ri:line-chart-line", "order": 3, "permission": "module_knowledge:patent_dashboard:view", "route_name": "KnowledgePatentDashboard", "route_path": "patent-dashboard", "component_path": "module_knowledge/patent_dashboard/index", "keep_alive": True},
+            {"id": 104, "parent_id": 100, "name": "单次问答过程", "title": "单次问答过程", "type": 2, "icon": "ri:mind-map", "order": 4, "permission": "module_knowledge:patent_trace:view", "route_name": "KnowledgePatentTrace", "route_path": "patent-trace", "component_path": "module_knowledge/patent_trace/index", "keep_alive": True},
         ]},
     ]
     return _envelope({"id": 1, "username": "admin", "nickname": "本地管理员", "avatar": "", "is_superuser": True, "roles": [{"id": 1, "code": "R_SUPER_ADMIN", "name": "R_SUPER_ADMIN", "menus": menus}], "menus": menus})
