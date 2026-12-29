@@ -3,6 +3,7 @@ import re
 import json
 import asyncio
 import uvicorn
+from server.patent_trace import current_trace
 from dotenv import load_dotenv
 from pydantic import BaseModel
 from fastapi import FastAPI, Request
@@ -58,6 +59,7 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     query: str
+    patent_trace: bool = False
     session_id: str = "shiliu_master"
 
 
@@ -195,7 +197,28 @@ async def chat_stream_endpoint(request: Request, chat_data: ChatRequest):
                 elif name == "synthesizer" and "final_answer" in output:
                     yield f"data: {json.dumps({'type': 'final_answer', 'content': output['final_answer']}, ensure_ascii=False)}\n\n"
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    async def traced_events():
+        events = []
+        token = current_trace.set(events)
+        try:
+            async for chunk in event_generator():
+                yield chunk
+            payload = {"type": "patent_trace", "events": events}
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        finally:
+            current_trace.reset(token)
+
+    # 追踪包含原文。仅允许本地演示页显式请求，普通聊天保持原事件格式。
+    from urllib.parse import urlsplit
+    origin = request.headers.get("origin")
+    enabled = (
+        chat_data.patent_trace
+        and os.getenv("PATENT_TRACE_ENABLED") == "1"
+        and request.client is not None
+        and request.client.host in {"127.0.0.1", "::1"}
+        and (not origin or urlsplit(origin).hostname in {"localhost", "127.0.0.1", "::1"})
+    )
+    return StreamingResponse(traced_events() if enabled else event_generator(), media_type="text/event-stream")
 
 
 if __name__ == "__main__":

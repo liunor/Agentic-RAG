@@ -254,6 +254,7 @@ class RAGEvalReport:
                     "ground_truth": s.ground_truth,
                     "actual_answer": s.actual_answer,
                     "scores": s.scores,
+                    "fact_trace": s.eval_trace.get("fact_retention", {}),
                     "retrieved_chunk_count": len(s.retrieved_chunks),
                 }
                 for s in self.dataset.samples
