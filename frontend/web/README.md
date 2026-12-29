@@ -19,7 +19,7 @@ pnpm dev
 
 ## 专利方法演示
 
-开发环境启动后可打开 [指标总览](http://localhost:5182/#/patent/dashboard) 和 [单次问答过程](http://localhost:5182/#/patent/trace)。两页通过顶部导航切换，生产环境仍需登录。
+登录后从左侧菜单「知识库 → 指标总览 / 单次问答过程」进入。两页复用管理端布局与公共组件（`FaWorkbench`、`FaSidePanel`、`FaStatsCard`、`FaEmptyState` 等），与知识问答、配置中心保持同一套样式。
 
 - 离线评测可导入 `tests/rag_eval/run_eval.py --fact` 生成的 `eval_*.json` 或 `RAGEvalReport.save_json` 生成的详细报告。没有参考锚点的样本不参与保留率统计。
 - 在线追踪需先配置现有问答依赖和 Redis，在根目录 `.env` 设置 `PATENT_TRACE_ENABLED=1` 后启动 FastAPI。追踪含原文，仅在可信本机演示时开启，建议前后端均绑定 `127.0.0.1`。

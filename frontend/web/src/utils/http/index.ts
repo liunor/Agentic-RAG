@@ -361,6 +361,14 @@ request.interceptors.response.use(
       // 不抛额外异常，继续走下面的状态码兜底
     }
 
+    // ── 登录失败（401）：账号密码错误，不能当成会话过期去刷新令牌 ──
+    if (status === 401 && error.config?.url?.includes("/auth/login")) {
+      const loginMessage =
+        (data as { detail?: string })?.detail || data?.msg || "账号或密码错误";
+      if (showErrorMessage) ElMessage.error(loginMessage);
+      return Promise.reject(new HttpError(loginMessage, ApiStatus.unauthorized));
+    }
+
     // ── 鉴权错误（401 / TOKEN_EXPIRED）：静默续期 ──
     if (status === 401 || data?.code === ResultEnum.TOKEN_EXPIRED) {
       const config = error.config as InternalAxiosRequestConfig | undefined;
