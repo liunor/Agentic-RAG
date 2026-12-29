@@ -80,6 +80,13 @@
         </template>
 
         <div class="patent-main-scroll">
+          <ElAlert
+            class="mb-3"
+            type="info"
+            :closable="false"
+            show-icon
+            title="本页与「制度检索」共用同一个 RAG 智能体；这里额外记录每次问答的检索、折叠、事实保留与补召回参数，且不写入制度检索的会话历史。"
+          />
           <FaEmptyState
             v-if="pending || !current"
             :title="pending ? '正在执行问答' : '等待本次提问'"
@@ -200,12 +207,13 @@
                   <span class="trace-step__title">Top-K 关键事实</span>
                 </summary>
                 <div class="trace-step__body">
-                  <div
+                  <ElAlert
                     v-if="!round.groups?.some((g) => g.candidates.length)"
-                    class="text-sm text-g-500"
-                  >
-                    本轮没有候选事实评分记录
-                  </div>
+                    type="info"
+                    :closable="false"
+                    show-icon
+                    title="本轮没有候选事实评分记录：命中叶子未达到折叠阈值，未触发关键事实抽取（Score = α·Sim + β·EntityMatch）。"
+                  />
                   <div v-for="(g, k) in round.groups" :key="g.parent">
                     <template v-if="g.candidates.length">
                       <div class="mb-2 flex flex-wrap items-center gap-2">
