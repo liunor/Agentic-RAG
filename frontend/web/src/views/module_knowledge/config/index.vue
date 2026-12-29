@@ -121,7 +121,7 @@
           <h2 id="retrieval-section-title" class="config-section-title">检索与证据</h2>
           <ElRow :gutter="24">
             <ElCol :xs="24" :md="12">
-              <ElFormItem label="送入生成的证据数（Top-K）">
+              <ElFormItem label="检索候选数（Top-K）">
                 <ElInputNumber
                   v-model="form.top_k"
                   :min="1"
@@ -130,7 +130,7 @@
                   class="w-full"
                 />
                 <div class="form-tip">
-                  检索后送入生成阶段的证据片段数量；召回候选数由后端自适应决定，不受本值控制
+                  稠密与 BM25 两路各自召回并融合的候选上限，最大为 20；Rerank 开启时会对候选重新排序
                 </div>
               </ElFormItem>
             </ElCol>

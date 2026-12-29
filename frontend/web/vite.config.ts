@@ -52,6 +52,11 @@ export default ({ mode }: { mode: string }) => {
           changeOrigin: true,
           // rewrite: (path: string) => path.replace(new RegExp("^" + env.VITE_APP_BASE_API), ""),
         },
+        "/api/chat": {
+          target: env.VITE_API_BASE_URL,
+          secure: false,
+          changeOrigin: true,
+        },
       },
     },
     resolve: {
