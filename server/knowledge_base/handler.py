@@ -51,7 +51,7 @@ from server.knowledge_base.fact_schema import (
     merge_dimensions,
     serialize_facts,
 )
-from server.knowledge_base.views import apply_view_masks
+from server.knowledge_base.views import EMBED_EXCLUDED_KEYS, LLM_EXCLUDED_KEYS, apply_view_masks
 
 
 # =====================================================================
@@ -241,6 +241,7 @@ class EmeiKnowledgeBase:
         rerank_top_n: int = 10,
         query_type: str = "mixed",
         use_cache: bool = True,
+        trace_groups: Optional[dict] = None,
     ) -> List[NodeWithScore]:
         """
         参数 query_type:
@@ -262,7 +263,7 @@ class EmeiKnowledgeBase:
         cfg = settings.rag_fact_config
         cache_key = (query_str, int(top_k), int(rerank_top_n), query_type,
                      json.dumps(cfg, sort_keys=True, ensure_ascii=False, default=str))
-        if use_cache and cache_key in self._retrieval_cache:
+        if trace_groups is None and use_cache and cache_key in self._retrieval_cache:
             return list(self._retrieval_cache[cache_key])
 
         # ==== 1) 稠密检索：只保留叶子，并保存原始余弦分数 ====
@@ -296,6 +297,11 @@ class EmeiKnowledgeBase:
             sparse_nodes=sparse_nodes,
             k0=float(cfg.get("rrf_k0", 60)),
         )
+        if trace_groups is not None:
+            # 重排器可能就地修改 score，先保存原始融合分数。
+            dense = {n.node_id: i for i, n in enumerate(dense_nodes, 1)}
+            sparse = {n.node_id: i for i, n in enumerate(sparse_nodes, 1)}
+            rrf = {n.node_id: float(n.score) for n in fused_nodes}
         # S23：两路各取 top_k，融合后仍必须截断到统一的命中集，
         # 否则两路不重叠时会得到 2*top_k 个候选，S24/S31 口径不一致。
         fused_nodes = fused_nodes[: max(1, int(top_k))]
@@ -371,8 +377,31 @@ class EmeiKnowledgeBase:
             if cosine is not None:
                 node_with_score.node.metadata["_raw_dense_score"] = cosine
 
+        if trace_groups is not None:
+            for hit in reranked_nodes:
+                node = hit.node
+                meta = node.metadata
+                parent = node.parent_node
+                pid = parent.node_id if parent else ""
+                group = trace_groups.setdefault(pid, {
+                    "parent": pid, "leaves": [], "candidates": [],
+                    "reason": "精细检索模式" if query_type == "micro" else
+                              ("未找到父节点" if pid else "无父节点"),
+                })
+                group["leaves"].append({
+                    "id": hit.node_id, "dense": dense.get(hit.node_id),
+                    "sparse": sparse.get(hit.node_id), "rrf": rrf.get(hit.node_id),
+                    "cosine": leaf_cosines.get(hit.node_id),
+                    "title": meta.get("title") or meta.get("document_title") or "未命名片段",
+                    "source": meta.get("file_name") or meta.get("document_title") or "未知来源",
+                    "text": node.get_content(metadata_mode=MetadataMode.NONE),
+                    "embed": [k for k in meta if k not in EMBED_EXCLUDED_KEYS and k != "_raw_dense_score"],
+                    "llm": [k for k in meta if k not in LLM_EXCLUDED_KEYS and k != "_raw_dense_score"],
+                })
+
         if query_type == "micro":
-            self._cache_put(cache_key, reranked_nodes)
+            if trace_groups is None:
+                self._cache_put(cache_key, reranked_nodes)
             return list(reranked_nodes)
 
         # ==== 5) 父节点折叠 + 折叠前关键事实绑定 ====
@@ -401,6 +430,9 @@ class EmeiKnowledgeBase:
                 total_children=total_children,
                 cfg=cfg,
             )
+            group = trace_groups[parent_id] if trace_groups is not None else None
+            if group is not None:
+                group.update(threshold=threshold, reason="未达折叠阈值" if hit_count < threshold else "未提取到有效事实")
             if hit_count < threshold:
                 continue
 
@@ -413,6 +445,7 @@ class EmeiKnowledgeBase:
                     facts = select_top_k_facts(
                         query=query_str,
                         nodes=hit_nodes,
+                        candidates=group["candidates"] if group is not None else None,
                         top_k=int(cfg.get("top_k_facts", 5)),
                         alpha=float(cfg.get("alpha", 0.65)),
                         beta=float(cfg.get("beta", 0.35)),
@@ -435,11 +468,15 @@ class EmeiKnowledgeBase:
                     # include_h_facts=false 是消融实验：只保留父摘要
                     facts = []
             except FactScoringError as e:
+                if group is not None:
+                    group["reason"] = "事实评分失败"
                 print(f"[Fold] 句向量评分失败，保留叶子不折叠: {e}")
                 for hit in parent_map[parent_id]:
                     hit.node.metadata["_fact_extraction_error"] = str(e)
                 facts = []
             except Exception as e:
+                if group is not None:
+                    group["reason"] = "事实抽取异常"
                 print(f"[Fold] 事实抽取异常，保留叶子不折叠: {e}")
                 for hit in parent_map[parent_id]:
                     hit.node.metadata["_fact_extraction_error"] = str(e)
@@ -501,6 +538,10 @@ class EmeiKnowledgeBase:
             # 父节点人为高分，保证在折叠结果中排在叶子前面
             final_nodes.append(NodeWithScore(node=parent_copy, score=10.0))
             merged_parent_ids.add(parent_id)
+            if group is not None:
+                keep = query_type == "mixed" and not bool(cfg.get("fold_replacement", True))
+                group.update(summary=summary, folded=True, keep=keep,
+                             reason="已添加父摘要，同时保留叶子" if keep else "已折叠")
 
         # ==== 6) 根据 query_type 决定叶子去留 ====
         for node_with_score in reranked_nodes:
@@ -519,7 +560,8 @@ class EmeiKnowledgeBase:
                 final_nodes.append(node_with_score)
 
         final_nodes.sort(key=lambda x: x.score or 0.0, reverse=True)
-        self._cache_put(cache_key, final_nodes)
+        if trace_groups is None:
+            self._cache_put(cache_key, final_nodes)
         return list(final_nodes)
 
     # =====================================================================

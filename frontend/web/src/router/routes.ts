@@ -189,6 +189,18 @@ export const IframeView = defineComponent({
  * 2、静态路由不管是否登录都可以访问
  */
 export const staticRoutes: AppRouteRecordRaw[] = [
+  {
+    path: "/patent/dashboard",
+    name: "PatentDashboard",
+    meta: { hidden: true, isHideTab: true, title: "专利指标总览" },
+    component: () => import("@views/module_knowledge/patent_dashboard/index.vue"),
+  },
+  {
+    path: "/patent/trace",
+    name: "PatentTrace",
+    meta: { hidden: true, isHideTab: true, title: "单次问答过程" },
+    component: () => import("@views/module_knowledge/patent_trace/index.vue"),
+  },
   // 重定向中转页：仅用于强制重新进入目标路由，本身不应出现在菜单和工作标签栏
   {
     path: "/redirect",

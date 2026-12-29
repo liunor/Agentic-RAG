@@ -46,6 +46,7 @@ export default ({ mode }: { mode: string }) => {
       port: Number(env.VITE_PORT),
       open: true,
       proxy: {
+        "/api/chat/stream": { target: env.VITE_API_BASE_URL, changeOrigin: true },
         [env.VITE_APP_BASE_API]: {
           target: env.VITE_API_BASE_URL,
           secure: false,

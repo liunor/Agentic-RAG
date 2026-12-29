@@ -1,4 +1,5 @@
 import threading
+from server.patent_trace import current_trace, number_evidence, record
 from typing import Dict
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -55,12 +56,15 @@ async def synthesizer_node(state: AgentState) -> dict:
     # RAG 子图已经把 H_facts/来源写入 task.result，外层不再重复读取
     # RagInternalState（两者是不同状态空间）。
     context_parts = []
+    evidence = []
 
     if not is_chat_only and tasks:
-        sorted_tasks = sorted(tasks.values(), key=lambda x: x.get("step", 999))
-        for task in sorted_tasks:
+        sorted_tasks = sorted(tasks.items(), key=lambda x: x[1].get("step", 999))
+        for task_id, task in sorted_tasks:
             desc = task.get("description", "")
             res = task.get("result", "未获取到有效结果")
+            if current_trace.get() is not None:
+                res = number_evidence(res, task_id, evidence)
             agent_name = task.get("agent", "未知特工")
             context_parts.append(f"[{agent_name} 的调查结果 (任务: {desc})]:\n{res}")
 
@@ -75,6 +79,14 @@ async def synthesizer_node(state: AgentState) -> dict:
         long_term_profile=full_profile_str,
         context=context_str
     )
+
+    if current_trace.get() is not None:
+        record("generation", query, items=evidence, context="\n\n".join(context_parts))
+        if evidence:
+            system_prompt += (
+                "\n引用检索证据时，在对应陈述后标出该证据已有的方括号编号，尤其是数字、时间和条件。"
+                "每条引用单独标注。没有直接依据时不要标注，禁止编造编号。"
+            )
 
     prompt = ChatPromptTemplate.from_messages([
         ("system", system_prompt),

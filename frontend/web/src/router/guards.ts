@@ -35,6 +35,7 @@ const ANONYMOUS_PUBLIC_REGEXPS = [
   /^\/login$/,
 ];
 function isAnonymousPublicPath(path: string): boolean {
+  if (import.meta.env.DEV && ["/patent/dashboard", "/patent/trace"].includes(path)) return true;
   return ANONYMOUS_PUBLIC_REGEXPS.some((regexp) => regexp.test(path));
 }
 

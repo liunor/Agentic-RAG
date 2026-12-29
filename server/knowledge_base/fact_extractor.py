@@ -539,6 +539,7 @@ def score_candidates(
     density_scale: float = 1.0,
     embed_model: Any = None,
     strict_scoring: bool = False,
+    candidates: Optional[list] = None,
 ) -> List[FactSlice]:
     """
     对候选句打分。
@@ -584,6 +585,13 @@ def score_candidates(
             _NER_LAST_FAILED.reset(token)
         score = float(alpha) * sim + float(beta) * density
         fact_type = primary_dimension(dimensions)
+        if candidates is not None:
+            candidates.append({
+                "content": sentence.strip(), "node": str(item.get("node_id") or ""),
+                "source": str(item.get("source") or "未知来源"), "kind": fact_type,
+                "method": scoring_method, "similarity": float(sim), "density": density,
+                "alpha": alpha, "beta": beta, "score": float(score),
+            })
         facts.append(
             FactSlice(
                 fact_type=fact_type,
@@ -629,6 +637,7 @@ def select_top_k_facts(
     max_nodes: int = 8,
     max_node_chars: int = 6000,
     strict_scoring: bool = False,
+    candidates: Optional[list] = None,
 ) -> List[FactSlice]:
     """
     从命中叶子节点中按查询抽取 Top-K 关键事实句。
@@ -676,6 +685,7 @@ def select_top_k_facts(
         density_scale=density_scale,
         embed_model=embed_model,
         strict_scoring=strict_scoring,
+        candidates=candidates,
     )
 
     facts.sort(key=lambda f: f.score, reverse=True)
@@ -691,4 +701,9 @@ def select_top_k_facts(
         if len(selected) >= top_k:
             break
 
+    if candidates is not None:
+        candidates.sort(key=lambda row: row["score"], reverse=True)
+        chosen = {(f.node_id, f.content) for f in selected}
+        for row in candidates:
+            row["selected"] = (row["node"], row["content"]) in chosen
     return selected
