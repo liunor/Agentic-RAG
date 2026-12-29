@@ -149,15 +149,23 @@ export NER_HF_MODEL=ckiplab/bert-base-chinese-ner
 
 `NER_BACKEND=auto` 时只有显式设置 `NER_SPACY_MODEL` / `NER_HF_MODEL` 才会加载；加载失败自动回退规则/jieba。
 
+严格验收时设置 `NER_STRICT=1`：预训练后端加载失败会直接报错，不会静默回退。可用下面命令确认真实后端与实际实体：
+
+```bash
+python -c "from server.knowledge_base.fact_extractor import get_ner_backend_info, extract_entities; print(get_ner_backend_info()); print(extract_entities('峨眉山节假日不打折'))"
+```
+
 ### 专利事实保留参数（S2/S3）
 
 `configs/model_config.yaml` 的 `rag_fact_retention` 控制：
 
 - `merge_mode` / `merge_threshold` / `merge_ratio`：父节点折叠阈值；
 - `fold_replacement`：折叠后是否用“父摘要 + H_facts”替换叶子（默认开启，符合专利 S24）；
+- `include_h_facts`：消融开关；false 时只保留父摘要，用于对比事实保留收益；
 - `rrf_k0`：稠密 + 稀疏 RRF 平滑常数；
 - `rerank_preserve_membership`：重排是否只改顺序、不改变 RRF 命中集（默认 true，专利 S23 口径）；
 - `top_k_facts` / `alpha` / `beta`：折叠前关键事实句抽取与打分；
+- `fact_scoring_strict`：向量评分失败时是否禁止字符相似度降级（默认 true，保留叶子不折叠）；
 - `lambda_conf` / `tau_low` / `tau_high`：置信度 `Mean - λ·Var` 与模糊区间；
 - `max_leap` / `max_context_chars`：确定性补召回预算与死锁熔断；
 - `supplement_cross_doc_only`：严格跨文档补召回（默认 true；false 时优先跨文档、可回退同文档）；

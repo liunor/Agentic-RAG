@@ -114,6 +114,7 @@ rag_fact_retention:
   merge_threshold: 3
   merge_ratio: 0.3
   fold_replacement: true       # true=折叠后父节点替换叶子（专利 S24）；false 仅用于消融对比
+  include_h_facts: true        # false=仅父摘要消融实验（不绑定 H_facts）
 
   # 稠密+稀疏 RRF 的平滑常数 k0（专利 S_RRF 公式）
   rrf_k0: 60
@@ -125,6 +126,7 @@ rag_fact_retention:
   alpha: 0.65                  # Score = alpha * Sim + beta * EntityMatch
   beta: 0.35
   entity_density_scale: 1.0    # EntityMatch = 有效实体数/分词长度（专利口径）
+  fact_scoring_strict: true    # true=向量评分失败不降级，保留叶子不折叠
   max_sentences_per_node: 80   # PDF 事实抽取上限；主库折叠叶子全量参与
   max_fact_nodes: 8            # PDF 事实抽取上限；主库折叠叶子全量参与
   use_embedding_similarity: true

@@ -44,7 +44,7 @@ from llama_index.vector_stores.chroma import ChromaVectorStore
 
 from configs.settings import settings
 from server.knowledge_base.bm25 import BM25Index
-from server.knowledge_base.fact_extractor import select_top_k_facts
+from server.knowledge_base.fact_extractor import FactScoringError, select_top_k_facts
 from server.knowledge_base.fact_schema import (
     dimensions_to_str,
     format_facts,
@@ -394,34 +394,59 @@ class EmeiKnowledgeBase:
             parent_copy = copy.deepcopy(stored_parent)
             hit_nodes = [n.node for n in parent_map[parent_id]]
 
-            facts = select_top_k_facts(
-                query=query_str,
-                nodes=hit_nodes,
-                top_k=int(cfg.get("top_k_facts", 5)),
-                alpha=float(cfg.get("alpha", 0.65)),
-                beta=float(cfg.get("beta", 0.35)),
-                density_scale=float(cfg.get("entity_density_scale", 1.0)),
-                embed_model=(
-                    Settings.embed_model
-                    if cfg.get("use_embedding_similarity", True)
-                    else None
-                ),
-                # 折叠会替换整组命中叶子，因此所有将被移除的叶子
-                # 都必须参与事实候选；不能再被 max_fact_nodes 截断。
-                max_sentences_per_node=0,
-                max_nodes=len(hit_nodes),
-                max_node_chars=0,
-            )
+            try:
+                if bool(cfg.get("include_h_facts", True)):
+                    facts = select_top_k_facts(
+                        query=query_str,
+                        nodes=hit_nodes,
+                        top_k=int(cfg.get("top_k_facts", 5)),
+                        alpha=float(cfg.get("alpha", 0.65)),
+                        beta=float(cfg.get("beta", 0.35)),
+                        density_scale=float(cfg.get("entity_density_scale", 1.0)),
+                        embed_model=(
+                            Settings.embed_model
+                            if cfg.get("use_embedding_similarity", True)
+                            else None
+                        ),
+                        # 折叠会替换整组命中叶子，因此所有将被移除的叶子
+                        # 都必须参与事实候选；不能再被 max_fact_nodes 截断。
+                        max_sentences_per_node=0,
+                        max_nodes=len(hit_nodes),
+                        max_node_chars=0,
+                        # 严格模式下余弦失败不放行字符相似度降级，
+                        # 由空 H_facts 保护逻辑保留叶子。
+                        strict_scoring=bool(cfg.get("fact_scoring_strict", True)),
+                    )
+                else:
+                    # include_h_facts=false 是消融实验：只保留父摘要
+                    facts = []
+            except FactScoringError as e:
+                print(f"[Fold] 句向量评分失败，保留叶子不折叠: {e}")
+                facts = []
+            except Exception as e:
+                print(f"[Fold] 事实抽取异常，保留叶子不折叠: {e}")
+                facts = []
 
             # 专利 S25 的前置条件：折叠替换前必须已经绑定事实。
             # 如果 Top-K 事实为空，继续折叠会丢失整组叶子原文，
             # 此时保留叶子（不把 parent 加入 merged_parent_ids）。
-            if not facts and bool(cfg.get("fold_replacement", True)):
+            if (
+                bool(cfg.get("include_h_facts", True))
+                and not facts
+                and bool(cfg.get("fold_replacement", True))
+            ):
                 print(
                     f"[Fold] 父节点 {parent_id} 未抽取到 H_facts，"
                     "保留命中叶子，跳过折叠替换。"
                 )
                 continue
+
+            if facts:
+                print(
+                    f"[Fold] 父节点 {parent_id} 绑定 {len(facts)} 条事实 | "
+                    f"scoring={facts[0].scoring_method} | "
+                    f"ner={facts[0].ner_backend}"
+                )
 
             summary = parent_copy.metadata.get("section_summary") or ""
             if not summary:

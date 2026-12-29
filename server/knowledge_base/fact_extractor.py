@@ -79,7 +79,7 @@ def _load_pretrained_ner():
             import spacy
 
             model_name = os.getenv("NER_SPACY_MODEL", "zh_core_web_sm")
-            _PRETRAINED_NER = ("spacy", spacy.load(model_name))
+            _PRETRAINED_NER = ("spacy", model_name, spacy.load(model_name))
             print(f"[NER] 已加载 spaCy 预训练 NER: {model_name}")
             return _PRETRAINED_NER
 
@@ -93,6 +93,7 @@ def _load_pretrained_ner():
             )
             _PRETRAINED_NER = (
                 "hf",
+                model_name,
                 pipeline(
                     "token-classification",
                     model=model_name,
@@ -102,6 +103,8 @@ def _load_pretrained_ner():
             print(f"[NER] 已加载 Transformers 预训练 NER: {model_name}")
             return _PRETRAINED_NER
     except Exception as e:
+        if os.getenv("NER_STRICT", "0").lower() in ("1", "true", "yes"):
+            raise RuntimeError(f"预训练 NER 加载失败（NER_STRICT）: {e}") from e
         print(f"[NER] 预训练 NER 加载失败，回退规则/jieba: {e}")
 
     return None
@@ -128,7 +131,7 @@ def _pretrained_entities(text: str) -> List[Entity]:
     if not loaded or not text:
         return []
 
-    kind, model = loaded
+    kind, _model_name, model = loaded
     entities: List[Entity] = []
     try:
         if kind == "spacy":
@@ -158,6 +161,21 @@ def _pretrained_entities(text: str) -> List[Entity]:
     except Exception as e:
         print(f"[NER] 预训练 NER 推理失败，回退规则: {e}")
     return entities
+
+
+def get_ner_backend_info() -> Dict[str, Any]:
+    """记录本次实际使用的 NER 后端，便于验收审计。"""
+    loaded = _load_pretrained_ner()
+    if loaded:
+        kind, model_name, _ = loaded
+        return {
+            "backend": f"pretrained:{kind}:{model_name}",
+            "model": model_name,
+            "pretrained": True,
+        }
+    if _pseg is not None:
+        return {"backend": "jieba_pos+rules", "model": "", "pretrained": False}
+    return {"backend": "rules", "model": "", "pretrained": False}
 
 
 # 长单位放前面，避免 "公里" 被 "里" 之类的短模式抢先
@@ -498,6 +516,10 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
 # =====================================================================
 # 打分与 Top-K
 # =====================================================================
+class FactScoringError(RuntimeError):
+    """严格模式下，句向量评分失败时抛出，避免把降级结果当作余弦公式结果。"""
+
+
 def score_candidates(
     query: str,
     items: Sequence[Dict[str, Any]],
@@ -505,6 +527,7 @@ def score_candidates(
     beta: float = 0.35,
     density_scale: float = 1.0,
     embed_model: Any = None,
+    strict_scoring: bool = False,
 ) -> List[FactSlice]:
     """
     对候选句打分。
@@ -518,13 +541,24 @@ def score_candidates(
     sentences = [str(item.get("sentence") or "") for item in items]
 
     sims: Optional[List[float]] = None
-    embeddings = _embed_texts([query, *sentences], embed_model) if embed_model is not None else None
-    if embeddings is not None and len(embeddings) == len(sentences) + 1:
-        query_vec = embeddings[0]
-        sims = [_cosine(query_vec, vec) for vec in embeddings[1:]]
-    else:
+    if embed_model is None:
         sims = [lexical_similarity(query, sentence) for sentence in sentences]
+        scoring_method = "lexical_no_embedding"
+    else:
+        embeddings = _embed_texts([query, *sentences], embed_model)
+        if embeddings is not None and len(embeddings) == len(sentences) + 1:
+            query_vec = embeddings[0]
+            sims = [_cosine(query_vec, vec) for vec in embeddings[1:]]
+            scoring_method = "cosine"
+        else:
+            if strict_scoring:
+                raise FactScoringError(
+                    "句向量评分失败；严格模式下不使用字符相似度降级"
+                )
+            sims = [lexical_similarity(query, sentence) for sentence in sentences]
+            scoring_method = "lexical_fallback"
 
+    ner_backend = get_ner_backend_info()["backend"]
     facts: List[FactSlice] = []
     for item, sentence, sim in zip(items, sentences, sims):
         if not sentence.strip():
@@ -544,6 +578,8 @@ def score_candidates(
                 node_id=str(item.get("node_id") or ""),
                 dimensions=merge_dimensions(dimensions, [fact_type]),
                 sentence_index=int(item.get("sentence_index") or -1),
+                scoring_method=scoring_method,
+                ner_backend=str(ner_backend),
             )
         )
     return facts
@@ -577,6 +613,7 @@ def select_top_k_facts(
     max_sentences_per_node: int = 80,
     max_nodes: int = 8,
     max_node_chars: int = 6000,
+    strict_scoring: bool = False,
 ) -> List[FactSlice]:
     """
     从命中叶子节点中按查询抽取 Top-K 关键事实句。
@@ -623,6 +660,7 @@ def select_top_k_facts(
         beta=beta,
         density_scale=density_scale,
         embed_model=embed_model,
+        strict_scoring=strict_scoring,
     )
 
     facts.sort(key=lambda f: f.score, reverse=True)

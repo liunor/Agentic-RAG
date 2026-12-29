@@ -39,6 +39,7 @@ from server.knowledge_base.fact_schema import parse_facts
 from server.knowledge_base.views import apply_view_masks
 from server.pdf_rag.pdf_handler import pdf_kb
 from server.knowledge_base.confidence import (
+    apply_context_budget,
     compute_confidence,
     context_char_length,
     find_missing_entities,
@@ -715,8 +716,15 @@ async def grader_node(state: RagInternalState) -> dict:
     # 置信度和实体差集；最终 Synthesizer 再按 user_query 汇总。
     # 多子任务时各自补自己的缺失实体，不跨子任务混用 ΔE。
     entity_query = query
-    rag_context = state.get("rag_context", [])
+    max_context_chars = int(cfg.get("max_context_chars", 12000))
+    rag_context, _ = apply_context_budget(
+        state.get("rag_context", []),
+        max_context_chars,
+    )
     context_str = format_context(rag_context)
+    if max_context_chars > 0 and len(context_str) > max_context_chars:
+        context_str = context_str[:max_context_chars] + "\n...[上下文已按预算截断]"
+    final_context_chars = len(context_str)
     context_text = "\n".join(
         str(item.get("content") or "") for item in rag_context if isinstance(item, dict)
     )
@@ -746,7 +754,8 @@ async def grader_node(state: RagInternalState) -> dict:
     if band == "high":
         print(
             f"[Confidence Gate] HIGH | mean={confidence.mean:.3f} "
-            f"var={confidence.variance:.4f} conf={confidence.score:.3f} → 放行"
+            f"var={confidence.variance:.4f} conf={confidence.score:.3f} "
+            f"context={final_context_chars} chars → 放行"
         )
         return {
             "rag_judgement_passed": True,
@@ -758,6 +767,7 @@ async def grader_node(state: RagInternalState) -> dict:
             "missing_entities": [],
             "confidence_score": confidence.score,
             "confidence_band": band,
+            "final_context_chars": final_context_chars,
             "rag_final_result": context_str,
         }
 
@@ -791,7 +801,7 @@ async def grader_node(state: RagInternalState) -> dict:
     if not missing_entities:
         print(
             f"[Confidence Gate] AMBIGUOUS but ΔE=empty → 直接交给 S4 "
-            f"(conf={confidence.score:.3f})"
+            f"(conf={confidence.score:.3f}, context={final_context_chars} chars)"
         )
         return {
             "rag_judgement_passed": True,
@@ -803,6 +813,7 @@ async def grader_node(state: RagInternalState) -> dict:
             "missing_entities": [],
             "confidence_score": confidence.score,
             "confidence_band": band,
+            "final_context_chars": final_context_chars,
             "rag_final_result": context_str,
         }
 
@@ -963,12 +974,12 @@ async def force_prompt_node(state: RagInternalState) -> dict:
 
     query = state.get("query", "")
     user_query = state.get("user_query") or query
-    rag_context_list = state.get("rag_context", [])
-    context_str = format_context(rag_context_list)
-
     max_chars = int(settings.rag_fact_config.get("max_context_chars", 12000))
-    if len(context_str) > max_chars:
-        context_str = context_str[:max_chars] + "\n...[上下文已按预算截断]"
+    rag_context_list, _ = apply_context_budget(
+        state.get("rag_context", []),
+        max_chars,
+    )
+    context_str = format_context(rag_context_list)
 
     if not context_str.strip():
         context_str = "无任何有效检索信息。"
@@ -986,6 +997,10 @@ async def force_prompt_node(state: RagInternalState) -> dict:
         print("[Force Prompt] 联网功能已关闭，仅基于本地知识强行交卷。")
 
     combined_context = f"【本地碎片积累】\n{context_str}{web_res}"
+    if max_chars > 0 and len(combined_context) > max_chars:
+        combined_context = combined_context[:max_chars] + "\n...[上下文已按预算截断]"
+    final_context_chars = len(combined_context)
+    print(f"[Force Prompt] final context={final_context_chars} chars")
 
     force_prompt_text = get_prompt("rag_force")
     prompt = ChatPromptTemplate.from_messages(
@@ -1004,11 +1019,15 @@ async def force_prompt_node(state: RagInternalState) -> dict:
 
     try:
         response = await llm.ainvoke(prompt.format_messages())
-        return {"rag_final_result": response.content}
+        return {
+            "rag_final_result": response.content,
+            "final_context_chars": final_context_chars,
+        }
     except Exception as e:
         print(f"[Force Prompt] 总结失败: {e}")
         return {
             "rag_final_result": (
                 f"由于检索多次未果且总结出错，仅能提供原始碎片：{context_str[:400]}..."
-            )
+            ),
+            "final_context_chars": final_context_chars,
         }

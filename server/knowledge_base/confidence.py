@@ -215,3 +215,72 @@ def context_char_length(context_items: Iterable[dict]) -> int:
         else:
             total += len(str(item))
     return total
+
+
+_CONTEXT_PRIORITY = {
+    "key_fact": 0,
+    "supplement": 0,
+    "pdf_chunk": 1,
+    "agent_fact": 1,
+    "tool_excerpt": 1,
+    "section_summary": 2,
+}
+
+
+def _context_item_length(item: dict) -> int:
+    if not isinstance(item, dict):
+        return len(str(item)) + 64
+    content = str(item.get("content") or "")
+    source = str(item.get("source") or "")
+    node_id = str(item.get("node_id") or "")
+    # 预留类型/节点/来源格式开销
+    return len(content) + len(source) + len(node_id) + 64
+
+
+def apply_context_budget(
+    context_items: Iterable[dict],
+    max_chars: int,
+) -> tuple[List[dict], int]:
+    """
+    最终生成前的统一预算：
+      - 优先保留 key_fact / supplement 原文事实；
+      - 其次 PDF/Agent 原文；
+      - 最后父节点摘要；
+      - 返回 (selected_items, selected_chars)。
+
+    不改变原始顺序，只按优先级挑选能放进预算的条目。
+    """
+    items = list(context_items or [])
+    if not items:
+        return [], 0
+    if max_chars is None or max_chars <= 0:
+        return items, context_char_length(items)
+
+    selected_indices: set[int] = set()
+    used = 0
+    ordered = sorted(
+        enumerate(items),
+        key=lambda pair: (
+            _CONTEXT_PRIORITY.get(
+                str(pair[1].get("type") if isinstance(pair[1], dict) else ""),
+                1,
+            ),
+            pair[0],
+        ),
+    )
+
+    for index, item in ordered:
+        length = _context_item_length(item)
+        if used + length > max_chars:
+            continue
+        selected_indices.add(index)
+        used += length
+
+    if not selected_indices:
+        # 预算极小时至少保留最高优先级的第一条，避免空上下文
+        first = ordered[0][0]
+        selected_indices.add(first)
+        used = _context_item_length(items[first])
+
+    selected = [item for index, item in enumerate(items) if index in selected_indices]
+    return selected, used

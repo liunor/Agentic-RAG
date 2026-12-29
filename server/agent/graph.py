@@ -117,6 +117,7 @@ async def rag_agent_node(state: AgentState, config: RunnableConfig) -> dict:
             "confidence_score": 0.0,
             "confidence_band": "",
             "has_key_facts": False,
+            "final_context_chars": 0,
             "has_deep_read": False,
             "is_knowledge_sufficient": False,
             "rag_final_result": "",

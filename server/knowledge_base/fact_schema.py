@@ -92,6 +92,8 @@ class FactSlice:
     node_id:       来源节点 ID
     dimensions:    该句覆盖的全部事实维度
     sentence_index: 在来源节点中的句子序号
+    scoring_method: 实际评分方式：cosine / lexical_fallback / lexical_no_embedding
+    ner_backend:   实际 NER 后端：rules / jieba_pos+rules / pretrained:spacy 等
     """
 
     fact_type: str = DEFAULT_FACT_TYPE
@@ -101,6 +103,8 @@ class FactSlice:
     node_id: str = ""
     dimensions: List[str] = field(default_factory=list)
     sentence_index: int = -1
+    scoring_method: str = ""
+    ner_backend: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         dimensions = merge_dimensions(self.dimensions, [self.fact_type])
@@ -112,6 +116,8 @@ class FactSlice:
             "node_id": self.node_id,
             "dimensions": dimensions,
             "sentence_index": self.sentence_index,
+            "scoring_method": self.scoring_method,
+            "ner_backend": self.ner_backend,
         }
 
     @classmethod
@@ -126,6 +132,8 @@ class FactSlice:
             node_id=str(data.get("node_id") or ""),
             dimensions=dimensions,
             sentence_index=int(data.get("sentence_index") or -1),
+            scoring_method=str(data.get("scoring_method") or ""),
+            ner_backend=str(data.get("ner_backend") or ""),
         )
 
 

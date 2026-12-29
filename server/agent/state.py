@@ -96,6 +96,7 @@ class RagInternalState(TypedDict):
     confidence_score: float
     confidence_band: str                                    # high / ambiguous / low
     has_key_facts: bool                                      # 是否已拿到折叠前绑定的 H_facts
+    final_context_chars: int                                 # 最终交给 S4 的上下文长度
 
     # ==== LLM 最终裁决 ====
     is_knowledge_sufficient: bool  # LLM 认为知识是否足够（未使用）
