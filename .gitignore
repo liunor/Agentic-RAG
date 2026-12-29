@@ -52,8 +52,12 @@ pip-wheel-metadata/
 # Packaging
 *.whl
 
-# Tests
-tests/
-
-
 py_script/
+
+# Frontend source dirs that collide with the build/ and storage/ rules above
+!frontend/web/build/
+!frontend/web/build/**
+!frontend/web/src/utils/storage/
+!frontend/web/src/utils/storage/**
+!frontend/web/src/views/module_task/storage/
+!frontend/web/src/views/module_task/storage/**

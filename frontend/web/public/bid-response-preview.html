@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>应标文件原型</title>
+  <style>
+    :root {
+      --ink: #141824;
+      --muted: #5b6472;
+      --line: #e6e8ec;
+      --surface: #ffffff;
+      --canvas: #f5f6f8;
+      --paper: #ffffff;
+      --primary: #244e78;
+      --primary-hover: #173c61;
+      --primary-soft: #f4f7fa;
+      --green: #236653;
+      --green-soft: #edf6f1;
+      --amber: #85501a;
+      --amber-soft: #fff5e7;
+      --danger: #a53c33;
+      --danger-soft: #fcf0ed;
+      --s1: 4px;
+      --s2: 8px;
+      --s3: 12px;
+      --s4: 16px;
+      --s5: 20px;
+      --s6: 24px;
+      --s8: 32px;
+      --s10: 40px;
+      --s12: 48px;
+      --s16: 64px;
+      --xs: 12px;
+      --sm: 13px;
+      --base: 14px;
+      --lg: 16px;
+      --xl: 20px;
+      --h2: 24px;
+      --h1: 24px;
+      --radius: 4px;
+      --small-radius: 4px;
+      --pill: 4px;
+      --page-width: 1120px;
+      --aside-width: 320px;
+      --document-width: 640px;
+      --motion: 180ms ease;
+      --sans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      --serif: "Songti SC", "STSong", "SimSun", serif;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; color: var(--ink); background: var(--canvas); font: var(--base)/1.7 var(--sans); }
+    button, input { font: inherit; }
+    button, summary, a { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+    button:disabled { cursor: wait; opacity: .6; }
+    button, a, summary { transition: background var(--motion), border-color var(--motion), color var(--motion); }
+    :focus-visible { outline: 3px solid var(--primary); outline-offset: var(--s1); }
+    h1, h2, h3, p { margin: 0; }
+    h2 { font-size: var(--h2); line-height: 1.4; }
+    h3 { font-size: var(--lg); }
+    a { color: var(--primary-hover); text-underline-offset: var(--s1); }
+    a:hover { color: var(--ink); }
+    .shell { max-width: var(--page-width); margin: auto; padding: 0 var(--s8); }
+    .topbar { background: var(--surface); border-bottom: 1px solid var(--line); }
+    .topbar .shell { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: var(--s16); }
+    .brand { display: flex; align-items: center; gap: var(--s3); font-size: var(--lg); font-weight: 700; }
+    .badge { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s3); border-radius: var(--pill); background: var(--primary-soft); color: var(--primary-hover); font-size: var(--xs); font-weight: 600; white-space: nowrap; }
+    .badge.neutral { color: var(--muted); background: var(--canvas); }
+    .badge.warning { color: var(--amber); background: var(--amber-soft); }
+    .muted { color: var(--muted); }
+    .small { font-size: var(--sm); }
+    .eyebrow { color: var(--green); font-size: var(--xs); font-weight: 700; letter-spacing: .12em; }
+    .hero { padding-top: var(--s8); padding-bottom: var(--s4); }
+    h1 { font-size: var(--h1); line-height: 1.4; margin-bottom: var(--s2); }
+    .journey { list-style: none; display: flex; padding: 0; margin: 0 0 var(--s8); border-bottom: 1px solid var(--line); }
+    .journey li { flex: 1; display: flex; align-items: center; gap: var(--s3); color: var(--muted); padding: var(--s4) 0; border-bottom: 2px solid transparent; }
+    .journey li.active { color: var(--primary-hover); border-bottom-color: var(--primary); font-weight: 600; }
+    .step-number { display: grid; place-items: center; width: var(--s6); height: var(--s6); border: 1px solid var(--line); border-radius: var(--pill); font-size: var(--xs); }
+    .active .step-number { border-color: var(--primary); background: var(--primary-soft); }
+    .upload-layout { display: grid; grid-template-columns: minmax(0, 1fr) var(--aside-width); gap: var(--s6); }
+    .panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    .upload-panel { padding: var(--s8); }
+    .section-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
+    .dropzone { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); padding: var(--s5); margin-top: var(--s4); border: 1px dashed #a8b6c4; border-radius: var(--small-radius); background: var(--primary-soft); }
+    .dropzone.dragging { outline: 3px solid var(--primary); background: var(--surface); }
+    .button { display: inline-flex; justify-content: center; align-items: center; gap: var(--s2); min-height: var(--s12); border: 1px solid var(--line); border-radius: var(--small-radius); background: var(--surface); padding: var(--s3) var(--s5); color: var(--ink); font-weight: 600; }
+    .button:hover { background: var(--canvas); border-color: var(--muted); }
+    .button.primary { color: var(--surface); background: var(--primary); border-color: var(--primary); }
+    .button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .button.quiet { min-height: var(--s10); padding: var(--s2) var(--s3); }
+    .text-button { padding: var(--s2) 0; border: 0; color: var(--primary-hover); background: transparent; font-weight: 600; text-decoration: underline; text-underline-offset: var(--s1); }
+    .text-button:hover { color: var(--ink); }
+    .privacy { margin-top: var(--s4); font-size: var(--sm); color: var(--muted); }
+    .sample { margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: var(--s4); }
+    .guide { padding: var(--s8); background: var(--paper); }
+    .guide-list { list-style: none; padding: 0; margin: var(--s6) 0; }
+    .guide-list li { margin-bottom: var(--s6); padding-left: var(--s5); border-left: 2px solid var(--line); }
+    .guide-list strong { display: block; margin-bottom: var(--s1); }
+    .guide-list p { color: var(--muted); font-size: var(--sm); }
+    details { border-top: 1px solid var(--line); }
+    summary { cursor: pointer; padding: var(--s4) 0; font-weight: 600; }
+    summary:hover { color: var(--primary-hover); }
+    details > p, details > div { padding-bottom: var(--s4); }
+    .progress-panel { max-width: var(--document-width); margin: 0 auto; padding: var(--s8); }
+    .progress-panel h2 { margin: var(--s3) 0; }
+    .filename { overflow-wrap: anywhere; }
+    progress { display: block; width: 100%; height: var(--s2); margin: var(--s6) 0; accent-color: var(--primary); border: 0; border-radius: var(--pill); overflow: hidden; }
+    progress::-webkit-progress-bar { background: var(--canvas); }
+    progress::-webkit-progress-value { background: var(--primary); }
+    .stages { list-style: none; margin: 0; padding: 0; }
+    .stages li { display: flex; gap: var(--s4); padding: var(--s4) 0; color: var(--muted); border-bottom: 1px solid var(--line); }
+    .stages li::before { content: "○"; color: var(--muted); }
+    .stages li.current { color: var(--primary-hover); font-weight: 600; }
+    .stages li.current::before { content: "◉"; color: var(--primary); }
+    .stages li.done::before { content: "✓"; color: var(--green); }
+    .stage-description { font-size: var(--xs); font-weight: 400; color: var(--muted); }
+    .result-heading { display: flex; align-items: start; justify-content: space-between; gap: var(--s6); margin-bottom: var(--s6); }
+    .result-heading h2 { margin: var(--s2) 0; }
+    .result-layout { display: grid; grid-template-columns: minmax(0, 1fr) var(--aside-width); gap: var(--s6); align-items: start; }
+    .document { padding: var(--s8); background: var(--paper); }
+    .document-head { padding-bottom: var(--s6); margin-bottom: var(--s6); border-bottom: 1px solid var(--line); }
+    .document-head h3 { font: 600 var(--h2)/1.5 var(--serif); margin: var(--s2) 0 var(--s3); }
+    .notice { padding: var(--s4); border-radius: var(--small-radius); background: var(--amber-soft); color: var(--amber); font-size: var(--sm); }
+    .chapter { margin-top: var(--s6); padding-top: var(--s6); border-top: 1px solid var(--line); scroll-margin-top: var(--s6); }
+    .chapter h3 { font-size: var(--xl); }
+    .chapter p { margin-top: var(--s2); }
+    .chapter details { margin-top: var(--s3); border-top: 0; }
+    .outline-list { padding-left: var(--s6); margin: 0 0 var(--s4); }
+    .outline-list li { padding: var(--s2) 0; }
+    .outline-list small { display: block; color: var(--muted); font-size: var(--sm); }
+    .chapter-label { font-size: var(--xs); color: var(--green); font-weight: 700; margin-bottom: var(--s2); }
+    .blockers { padding: var(--s6); }
+    .blockers h3 { margin-bottom: var(--s2); }
+    .blocker-item { border-top: 1px solid var(--line); margin-top: var(--s5); padding-top: var(--s5); }
+    .blocker-item a { display: inline-block; margin-top: var(--s2); font-size: var(--sm); }
+    .blocker-item strong { display: block; }
+    .blocker-item p { color: var(--muted); font-size: var(--sm); margin-top: var(--s2); }
+    .blocking { color: var(--danger); font-size: var(--xs); font-weight: 700; }
+    .download-box { padding: var(--s6); margin-bottom: var(--s4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .download-box p { margin: var(--s2) 0 var(--s4); font-size: var(--sm); }
+    .download-box .button { width: 100%; }
+    .download-feedback { margin-top: var(--s3); color: var(--green); font-size: var(--sm); }
+    .footer { display: flex; justify-content: space-between; gap: var(--s4); padding-top: var(--s8); padding-bottom: var(--s8); color: var(--muted); font-size: var(--xs); }
+    .error { color: var(--danger); margin-top: var(--s3); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+    @media (max-width: 992px) {
+      .upload-layout, .result-layout { grid-template-columns: minmax(0, 1fr); }
+      .guide-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+      .guide-list li { margin-bottom: 0; }
+    }
+    @media (max-width: 600px) {
+      .shell { padding-left: var(--s4); padding-right: var(--s4); }
+      .hero { padding-top: var(--s8); }
+      .upload-panel, .guide, .document, .progress-panel { padding: var(--s5); }
+      .journey { gap: var(--s2); }
+      .journey li { font-size: var(--xs); gap: var(--s2); }
+      .journey .step-number { display: none; }
+      .sample, .result-heading, .footer { align-items: stretch; flex-direction: column; }
+      .guide-list { grid-template-columns: 1fr; }
+      .section-line { flex-wrap: wrap; }
+      .brand { font-size: var(--base); }
+      .topbar .badge.neutral { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell">
+      <div class="brand">投标管理 / 应标文件</div>
+      <span class="muted small">原型演示</span>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="hero">
+      <h1>生成应标文件</h1>
+      <p class="muted">上传采购文件后，系统会整理响应大纲、起草正文并列出需要补充的资料。</p>
+    </div>
+    <ol class="journey" aria-label="应标流程">
+      <li class="active" aria-current="step"><span class="step-number">1</span>选择招标文件</li>
+      <li><span class="step-number">2</span>自动整理与起草</li>
+      <li><span class="step-number">3</span>检查草稿与缺项</li>
+    </ol>
+
+    <section id="upload-view" class="upload-layout" aria-labelledby="upload-title">
+      <div class="panel upload-panel">
+        <h2 id="upload-title">采购文件</h2>
+        <div id="dropzone" class="dropzone">
+          <p class="muted small">选择或拖入采购文件</p>
+          <button id="choose-file" class="button primary" type="button">选择文件</button>
+          <input id="file-input" class="sr-only" type="file" accept=".doc,.docx,.pdf" tabindex="-1" aria-label="选择本地招标文件，仅使用文件名">
+        </div>
+        <p id="upload-error" class="error small" role="alert" hidden></p>
+        <p class="privacy">本地选择后将播放固定示例流程；不会分析你的文件，也不会传输任何数据。</p>
+        <div class="sample">
+          <button id="sample-button" type="button" class="button">使用峨眉山示例</button>
+        </div>
+      </div>
+      <aside class="panel guide">
+        <h3>系统如何处理</h3>
+        <ol class="guide-list">
+          <li><strong>理解采购要求</strong><p>将评分、资格、技术条款和格式要求对应到应标大纲。不易判断的条款由模型结合原文分析。</p></li>
+          <li><strong>整理并起草</strong><p>按大纲写作、填入可确定的字段，并检查遗漏。</p></li>
+          <li><strong>集中提示缺项</strong><p>需要补充的报价、合同和签署资料会出现在草稿旁边。</p></li>
+        </ol>
+        <details><summary>这个原型会做什么？</summary><p class="small muted">仅播放预设阶段、展示固定峨眉山示例，提供浏览器本地生成的 TXT 下载。没有真实解析、检索、模型生成或 Word 装配。本页无需出网授权。</p></details>
+      </aside>
+    </section>
+
+    <section id="progress-view" class="panel progress-panel" aria-labelledby="progress-title" hidden>
+      <span class="badge">预设流程演示 · 无实际分析</span>
+      <h2 id="progress-title" tabindex="-1">正在处理采购文件</h2>
+      <p id="selected-name" class="filename muted small"></p>
+      <p id="local-file-note" class="notice" hidden>仅展示你选择的文件名；下面使用固定峨眉山样本，与文件内容无关。</p>
+      <progress id="progress-bar" max="5" value="0" aria-label="演示阶段进度"></progress>
+      <ol id="stage-list" class="stages">
+        <li><div>整理文档结构<div class="stage-description">演示：保留格式章节与应答位置</div></div></li>
+        <li><div>梳理采购要求<div class="stage-description">条款归类或章节落点不明确时，模型结合原文判断并记录依据</div></div></li>
+        <li><div>编排投标人响应大纲<div class="stage-description">演示：把采购要求转为可编写的章节</div></div></li>
+        <li><div>标记缺失的事实与证据<div class="stage-description">演示：不代填报价、不虚构合同或人员</div></div></li>
+        <li><div>整理示例草稿与补充清单<div class="stage-description">演示：准备本地文本样件，不是正式投递文件</div></div></li>
+      </ol>
+      <p id="stage-status" class="privacy" role="status" aria-live="polite">准备播放演示…</p>
+      <button id="cancel-button" type="button" class="text-button">取消演示，返回选择</button>
+    </section>
+
+    <section id="result-view" aria-labelledby="result-title" hidden>
+      <div class="result-heading">
+        <div><h2 id="result-title" tabindex="-1">峨眉山应标草稿示例</h2><p id="result-source" class="muted small filename"></p></div>
+        <button id="restart-button" type="button" class="button">重新选择文件</button>
+      </div>
+      <div class="result-layout">
+        <article class="panel document" aria-label="响应文件示例大纲">
+          <div class="document-head"><h3>应标大纲</h3><p class="small muted">分值取自采购评分表。</p></div>
+          <details><summary>查看评分依据与示例边界</summary><p class="small muted">四项合计 100 分。仓库峨眉山样本记录：项目实施方案 46 分，含组织方案 28 分和安装工艺 18 分，合计 13 子项；售后服务 12 分，4 子项。下方 13 / 4 个标题为本原型的写作建议，并非评分子项原文；子项名称、对应关系和细则须逐条对照采购原件，不分摊或估算子项得分。报价与履约业绩不模拟数值或计分结果。</p></details>
+          <section class="chapter" id="company-chapter"><div class="chapter-label">开篇 / 资格与商务材料</div><h3>先把投标人身份与应答文件备齐</h3><p class="small muted">建议整理响应函、主体资格证明、授权材料及偏离说明；以原件规定的格式和适用条件为准。</p><p class="small"><span class="blocking">待补材料</span> 企业名称、资格证明、授权签署信息和适用格式件。</p></section>
+          <section class="chapter" id="implementation-chapter">
+            <div class="section-line"><h3>一、项目实施方案</h3><span class="badge neutral">46 分 · 13 子项</span></div>
+            <p class="small muted">建议写入「八、方案」。围绕实施组织和安装工艺形成可执行安排；项目人员、工期、设备参数必须有真实依据。</p>
+            <details><summary>展开 13 个建议写作小节</summary><p class="small muted">演示建议目录，不是采购原文；实际须按原件 13 子项逐条映射。</p><ol id="implementation-list" class="outline-list"></ol></details>
+            <p class="small"><span class="blocking">待确认承诺</span> 项目团队、资源配置、实施计划与验收安排。</p>
+          </section>
+          <section class="chapter" id="service-chapter">
+            <div class="section-line"><h3>二、售后服务</h3><span class="badge neutral">12 分 · 4 子项</span></div>
+            <p class="small muted">建议写入「九、其他材料」，与实施方案分别编写。把报修、处理、维护、培训写成可兑现的服务流程。</p>
+            <details><summary>展开 4 个建议写作小节</summary><p class="small muted">演示建议目录，不是评分原文；承诺时限、服务期限与人员配置均待核。</p><ol id="service-list" class="outline-list"></ol></details>
+            <p class="small"><span class="blocking">待确认承诺</span> 服务团队、响应时限、保障范围与期限。</p>
+          </section>
+          <section class="chapter" id="quote-chapter"><div class="section-line"><h3>三、报价文件</h3><span class="badge warning">30 分 · 待真实输入</span></div><p>【待补：真实报价及分项明细】</p><p class="small muted">按采购文件报价口径核对单价、数量、税费与合计，并核查相关报价表的一致性。此处不预填价格，不推算报价得分。</p></section>
+          <section class="chapter" id="contract-chapter"><div class="section-line"><h3>四、履约业绩证明</h3><span class="badge warning">12 分 · 待真实合同</span></div><p>【待补：符合要求的真实合同及证明附件】</p><p class="small muted">逐份核对合同主体、项目内容、签订时间与采购文件的认定条件。按原件要求补充验收等材料；不虚构合同或认定得分。</p></section>
+        </article>
+        <aside>
+          <div class="download-box"><h3>下载草稿</h3><p>下载示例大纲和待补清单。</p><button id="download-button" type="button" class="button primary">下载演示草稿（TXT）</button></div>
+          <p id="download-feedback" class="download-feedback" role="status" aria-live="polite"></p>
+          <div class="panel blockers"><h3>待补资料</h3><p class="small muted">这些缺项会保留在草稿中。</p>
+            <div class="blocker-item"><strong>01　真实报价</strong><p>由报价负责人提供总价、分项明细和税费口径。</p><a href="#quote-chapter">定位报价章节 →</a></div>
+            <div class="blocker-item"><strong>02　真实履约合同</strong><p>由商务负责人提供符合认定条件的合同及附件。</p><a href="#contract-chapter">定位业绩章节 →</a></div>
+            <div class="blocker-item"><strong>03　企业与签署资料</strong><p>补齐主体资格和授权材料，核对原件适用格式。</p><a href="#company-chapter">定位商务材料 →</a></div>
+            <div class="blocker-item"><strong>04　可兑现的方案承诺</strong><p>实施与售后负责人确认人员、工期、资源及服务边界。</p><a href="#implementation-chapter">定位实施方案 →</a> · <a href="#service-chapter">售后服务 →</a></div>
+          </div>
+          <details><summary>正式交付前还需做什么？</summary><p class="small muted">补齐事实和证据，逐条核对评分子项与采购原件，审核全部响应承诺，再完成格式、目录、签章及递交要求检查。本原型没有执行这些工作。</p></details>
+        </aside>
+      </div>
+    </section>
+    <footer class="footer"><span>本地演示 · 页面使用固定样例</span></footer>
+  </main>
+  <script>
+    "use strict";
+
+    const implementationSections = [
+      ["项目理解与目标响应", "围绕采购目标列明交付范围与边界，避免复制采购条款。"],
+      ["实施组织与职责分工", "列出拟投入角色、工作职责及沟通接口；人员信息待核。"],
+      ["进度计划与里程碑", "列明准备、安装、调试、验收节点；工期承诺待确认。"],
+      ["人员与资源投入", "按阶段说明人员、工具和资源安排，不虚填数量。"],
+      ["供货与进场安排", "说明到货检查、现场交接与材料保管流程。"],
+      ["质量控制与过程记录", "说明检查责任、质量检查点及留存记录。"],
+      ["安全管理与现场协同", "列出现场风险、控制措施与配合事项。"],
+      ["风险预案与异常处理", "说明延期、资源变化等情况的处置与升级机制。"],
+      ["安装准备与条件检查", "核对现场条件、施工接口及安装前置事项。"],
+      ["安装工序与技术方法", "按设备或系统说明实施顺序、方法与控制点。"],
+      ["联调测试与问题闭环", "说明测试步骤、问题记录、整改与复测安排。"],
+      ["验收配合与资料交接", "列明验收资料、交付清单及责任接口。"],
+      ["运行移交与实施收尾", "说明操作交接、遗留事项和售后衔接。"]
+    ];
+    const serviceSections = [
+      ["售后组织与服务渠道", "说明服务团队、报修渠道及责任接口，配置待确认。"],
+      ["响应处理与故障闭环", "说明受理、分派、处理、反馈流程，时限待确认。"],
+      ["维护保障与服务范围", "明确维护安排、备件保障及服务期限，均需真实依据。"],
+      ["培训支持与服务记录", "说明培训交接、回访和服务记录留存方式。"]
+    ];
+    const views = ["upload-view", "progress-view", "result-view"];
+    const journey = [...document.querySelectorAll(".journey li")];
+    const stages = [...document.querySelectorAll("#stage-list li")];
+    const fileInput = document.getElementById("file-input");
+    const dropzone = document.getElementById("dropzone");
+    let stageTimer = null;
+    let running = false;
+
+    function fillOutline(id, sections) {
+      const list = document.getElementById(id);
+      sections.forEach(([title, description]) => {
+        const item = document.createElement("li");
+        const heading = document.createElement("strong");
+        const detail = document.createElement("small");
+        heading.textContent = title;
+        detail.textContent = description;
+        item.append(heading, detail);
+        list.append(item);
+      });
+    }
+
+    function showView(index) {
+      views.forEach((id, viewIndex) => {
+        document.getElementById(id).hidden = viewIndex !== index;
+      });
+      journey.forEach((item, stepIndex) => {
+        item.classList.toggle("active", stepIndex === index);
+        if (stepIndex === index) item.setAttribute("aria-current", "step");
+        else item.removeAttribute("aria-current");
+      });
+    }
+
+    function reset() {
+      clearTimeout(stageTimer);
+      running = false;
+      fileInput.value = "";
+      document.getElementById("upload-error").hidden = true;
+      document.getElementById("download-feedback").textContent = "";
+      showView(0);
+      document.getElementById("choose-file").focus();
+    }
+
+    function startDemo(filename, isLocal) {
+      if (running) return;
+      running = true;
+      document.getElementById("selected-name").textContent = filename;
+      document.getElementById("local-file-note").hidden = !isLocal;
+      document.getElementById("result-source").textContent = isLocal
+        ? `本地选择：${filename}（仅文件名）；本页展示固定峨眉山示例。`
+        : "来源：内置峨眉山固定示例；未读取或解析真实采购文件。";
+      document.getElementById("progress-bar").value = 0;
+      stages.forEach(item => item.className = "");
+      showView(1);
+      document.getElementById("progress-title").focus();
+      let stage = 0;
+      function advance() {
+        if (stage > 0) stages[stage - 1].className = "done";
+        document.getElementById("progress-bar").value = stage;
+        if (stage === stages.length) {
+          running = false;
+          showView(2);
+          document.getElementById("result-title").focus();
+          return;
+        }
+        stages[stage].className = "current";
+        document.getElementById("stage-status").textContent = `预设演示阶段 ${stage + 1} / 5：${stages[stage].querySelector("div").firstChild.textContent}`;
+        stage += 1;
+        stageTimer = setTimeout(advance, 1100);
+      }
+      advance();
+    }
+
+    function chooseLocalFile(file) {
+      if (!file || running) return;
+      const error = document.getElementById("upload-error");
+      if (!/\.(docx?|pdf)$/i.test(file.name)) {
+        error.textContent = "请选择 Word（.doc / .docx）或 PDF 文件。这里只检查文件名，不读取文件内容。";
+        error.hidden = false;
+        fileInput.value = "";
+        return;
+      }
+      error.hidden = true;
+      startDemo(file.name, true);
+    }
+
+    function downloadDemo() {
+      const outline = (sections) => sections.map(([title, description], index) => `${index + 1}. ${title}\n   ${description}`).join("\n");
+      const text = [
+        "峨眉山样本 · 投标响应草稿大纲（原型演示）",
+        "本地生成的 TXT 示例，不是 Word 文件，不可直接投递。",
+        "未执行 AI、后端、真实解析或真实材料检索。内容为固定示例，与本地选择的文件内容无关。",
+        "评分权重合计100分，不代表实际或预测得分。小节标题为写作建议，并非采购原文，须与真实评分子项逐条映射。",
+        "开篇：资格与商务材料\n【待补】企业名称、资格证明、授权签署信息、适用格式件。以采购原件为准。",
+        "一、项目实施方案：46分，13子项\n组织方案28分、安装工艺18分。建议写入八、方案。以下是建议写作目录，不分摊子项分值。\n" + outline(implementationSections),
+        "二、售后服务：12分，4子项\n建议写入九、其他材料。以下是建议写作目录。\n" + outline(serviceSections),
+        "三、报价：30分\n【待补】真实报价、分项明细、税费与合计。未填价格，未计算得分。",
+        "四、履约业绩：12分\n【待补】符合采购认定条件的真实合同和证明附件。未虚构合同，未认定得分。",
+        "阻断定稿的4类缺项\n1. 报价负责人：真实报价与明细。\n2. 商务负责人：真实合同及证明附件。\n3. 企业资料负责人：资格、签署与格式件。\n4. 实施/售后负责人：人员、资源、工期、响应时限与服务期限等可兑现承诺。",
+        "正式交付前：补齐事实证据，逐条核对采购原件及评分细则，审核响应承诺，检查格式、目录、签章和递交要求。上述工作本原型均未执行。"
+      ].join("\n\n");
+      const blob = new Blob(["\uFEFF", text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "峨眉山-响应草稿-原型演示.txt";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      document.getElementById("download-feedback").textContent = "已发起本地 TXT 下载；请在浏览器下载列表中查看。样件保留所有待补项。";
+    }
+
+    fillOutline("implementation-list", implementationSections);
+    fillOutline("service-list", serviceSections);
+    document.getElementById("choose-file").addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => chooseLocalFile(fileInput.files[0]));
+    document.getElementById("sample-button").addEventListener("click", () => startDemo("峨眉山样本（内置固定演示）", false));
+    document.getElementById("cancel-button").addEventListener("click", reset);
+    document.getElementById("restart-button").addEventListener("click", reset);
+    document.getElementById("download-button").addEventListener("click", downloadDemo);
+    dropzone.addEventListener("dragover", event => {
+      event.preventDefault();
+      dropzone.classList.add("dragging");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragging"));
+    dropzone.addEventListener("drop", event => {
+      event.preventDefault();
+      dropzone.classList.remove("dragging");
+      chooseLocalFile(event.dataTransfer.files[0]);
+    });
+    window.addEventListener("dragover", event => event.preventDefault());
+    window.addEventListener("drop", event => event.preventDefault());
+    window.addEventListener("pagehide", () => clearTimeout(stageTimer));
+  </script>
+</body>
+</html>
