@@ -4,8 +4,11 @@
     <ElCard class="mb-4">
       <template #header>
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <span class="font-semibold">离线评测 · 关键事实保留</span>
-          <div>
+          <div class="flex items-center gap-2">
+            <span class="font-semibold">离线评测 · 关键事实保留</span>
+            <ElTag v-if="report" type="success" effect="plain">已导入</ElTag>
+          </div>
+          <div class="flex items-center gap-2">
             <input ref="fileInput" hidden type="file" accept=".json" @change="upload" />
             <ElButton type="primary" plain @click="fileInput?.click()">导入评测报告 JSON</ElButton>
           </div>
@@ -20,67 +23,84 @@
         title="仅统计报告中的有效样本均值。示例数据不能作为专利效果证明，缺少锚点明细的样本不计入保留率。"
       />
 
-      <div v-if="report" class="mb-3 text-sm text-g-500">
-        {{ report.meta.dataset_name }}
-        <template v-if="report.meta.eval_time"> · {{ report.meta.eval_time }}</template>
-        · {{ samples.length }} 条样本，{{ anchored.length }} 条有事实锚点
-      </div>
+      <FaEmptyState
+        v-if="!report"
+        icon="ri:file-chart-line"
+        title="还没有导入评测报告"
+        description="先运行 python -m tests.rag_eval.run_eval --fact，再导入生成的 eval_*.json 详细报告。"
+      >
+        <ElButton type="primary" @click="fileInput?.click()">选择 JSON 报告</ElButton>
+      </FaEmptyState>
 
-      <ElRow :gutter="16">
-        <ElCol
-          v-for="item in offlineStats"
-          :key="item.label"
-          :xs="24"
-          :sm="12"
-          :md="12"
-          :lg="6"
-          :xl="6"
-          class="mb-4"
-        >
-          <FaStatsCard
-            :title="item.label"
-            :count="item.value"
-            :decimals="1"
-            :description="item.value == null ? '待评测' : '有效样本均值（%）'"
-            icon="ri:file-chart-line"
-          />
-        </ElCol>
-      </ElRow>
+      <template v-else>
+        <div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-g-500">
+          <span>{{ report.meta.dataset_name }}</span>
+          <span v-if="report.meta.eval_time">{{ report.meta.eval_time }}</span>
+          <span>{{ samples.length }} 条样本，{{ anchored.length }} 条有事实锚点</span>
+        </div>
 
-      <ElCollapse v-if="samples.length">
-        <ElCollapseItem
-          v-for="(s, i) in samples"
-          :key="i"
-          :title="s.question + ' · 答案保留率 ' + percent(s.fact_trace?.answer_retention)"
-        >
-          <p>{{ s.actual_answer }}</p>
-          <ElTable
-            :data="(s.fact_trace?.anchors ?? []).map((anchor) => ({ anchor }))"
-            empty-text="无锚点明细"
+        <ElRow :gutter="16">
+          <ElCol
+            v-for="item in offlineStats"
+            :key="item.label"
+            :xs="24"
+            :sm="12"
+            :md="12"
+            :lg="6"
+            :xl="6"
+            class="mb-4"
           >
-            <ElTableColumn prop="anchor" label="参考事实" />
-            <ElTableColumn label="检索上下文"
-              ><template #default="{ row }">{{
-                s.fact_trace?.context_hit?.includes(row.anchor) ? "命中" : "遗漏"
-              }}</template></ElTableColumn
+            <FaProgressCard
+              v-if="item.value != null"
+              :percentage="item.value"
+              :title="item.label"
+              :icon="item.icon"
+              icon-style="bg-theme/12 text-theme"
+              color="var(--theme-color)"
+            />
+            <FaStatCard v-else :label="item.label" value="待评测" hint="没有可用的锚点样本" />
+          </ElCol>
+        </ElRow>
+
+        <ElCollapse>
+          <ElCollapseItem
+            v-for="(s, i) in samples"
+            :key="i"
+            :title="s.question + ' · 答案保留率 ' + percent(s.fact_trace?.answer_retention)"
+          >
+            <p class="whitespace-pre-wrap">{{ s.actual_answer }}</p>
+            <ElTable
+              :data="(s.fact_trace?.anchors ?? []).map((anchor) => ({ anchor }))"
+              empty-text="无锚点明细"
+              size="small"
             >
-            <ElTableColumn label="最终回答"
-              ><template #default="{ row }"
-                ><ElTag
-                  :type="s.fact_trace?.answer_hit?.includes(row.anchor) ? 'success' : 'danger'"
-                  >{{ s.fact_trace?.answer_hit?.includes(row.anchor) ? "保留" : "遗漏" }}</ElTag
-                ></template
-              ></ElTableColumn
-            >
-          </ElTable>
-        </ElCollapseItem>
-      </ElCollapse>
+              <ElTableColumn prop="anchor" label="参考事实" />
+              <ElTableColumn label="检索上下文"
+                ><template #default="{ row }">{{
+                  s.fact_trace?.context_hit?.includes(row.anchor) ? "命中" : "遗漏"
+                }}</template></ElTableColumn
+              >
+              <ElTableColumn label="最终回答"
+                ><template #default="{ row }"
+                  ><ElTag
+                    :type="s.fact_trace?.answer_hit?.includes(row.anchor) ? 'success' : 'danger'"
+                    >{{ s.fact_trace?.answer_hit?.includes(row.anchor) ? "保留" : "遗漏" }}</ElTag
+                  ></template
+                ></ElTableColumn
+              >
+            </ElTable>
+          </ElCollapseItem>
+        </ElCollapse>
+      </template>
     </ElCard>
 
     <ElCard>
       <template #header>
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <span class="font-semibold">在线运行 · {{ runs.length }} 次问答</span>
+          <div class="flex items-center gap-2">
+            <span class="font-semibold">在线运行</span>
+            <ElTag effect="plain">{{ runs.length }} 次问答</ElTag>
+          </div>
           <ElButton type="primary" @click="openTrace()">发起问答</ElButton>
         </div>
       </template>
@@ -93,45 +113,71 @@
         title="记录仅保留在当前页面会话，刷新后清空。置信度及预算裁剪按判定轮次统计，耗时包含网络传输。"
       />
 
-      <ElRow :gutter="16">
-        <ElCol
-          v-for="item in onlineStats"
-          :key="item.label"
-          :xs="24"
-          :sm="12"
-          :md="12"
-          :lg="6"
-          :xl="6"
-          class="mb-4"
-        >
-          <FaStatsCard
-            :title="item.label"
-            :count="item.value"
-            :decimals="item.decimals"
-            :description="item.value == null ? '暂无记录' : item.unit"
-            icon="ri:pulse-line"
-          />
-        </ElCol>
-      </ElRow>
+      <FaEmptyState
+        v-if="!runs.length"
+        icon="ri:chat-history-line"
+        title="还没有运行记录"
+        description="到「单次问答过程」输入一个文旅问题，运行结束后这里会汇总置信度、补召回与耗时。"
+      >
+        <ElButton type="primary" @click="openTrace()">发起一次问答</ElButton>
+      </FaEmptyState>
 
-      <p v-if="gates.length" class="text-sm text-g-500">
-        置信度分布 <span v-for="(name, band) in bands" :key="band"
-          >{{ name }} {{ gates.filter((e) => e.band === band).length }} 轮 </span
-        >
-      </p>
+      <template v-else>
+        <ElRow :gutter="16">
+          <ElCol
+            v-for="item in onlineStats"
+            :key="item.label"
+            :xs="12"
+            :sm="12"
+            :md="6"
+            :lg="6"
+            class="mb-4"
+          >
+            <FaStatCard :label="item.label" :value="item.value" :hint="item.hint" />
+          </ElCol>
+        </ElRow>
 
-      <ElTable :data="runs" empty-text="暂无记录，可发起一次问答">
-        <ElTableColumn prop="question" label="问题" min-width="170" />
-        <ElTableColumn label="各轮置信度" min-width="115"
-          ><template #default="{ row }">{{ scores(row.events) }}</template></ElTableColumn
-        >
-        <ElTableColumn prop="elapsed" label="耗时 (ms)" width="110" />
-        <ElTableColumn width="100"
-          ><template #default="{ $index }"
-            ><ElButton link type="primary" @click="openTrace($index)">查看过程</ElButton></template
-          ></ElTableColumn
-        >
-      </ElTable>
+        <div v-if="gates.length" class="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span class="text-g-500">置信度分布</span>
+          <ElTag
+            v-for="(name, band) in bands"
+            :key="band"
+            :type="bandTypes[band]"
+            effect="plain"
+            >{{ name }} {{ gates.filter((e) => e.band === band).length }} 轮</ElTag
+          >
+        </div>
+
+        <ElTable :data="runs" empty-text="暂无记录，可发起一次问答">
+          <ElTableColumn prop="question" label="问题" min-width="180" show-overflow-tooltip />
+          <ElTableColumn label="各轮置信度" min-width="150">
+            <template #default="{ row }">
+              <ElTag
+                v-for="(g, i) in gateList(row.events)"
+                :key="i"
+                :type="bandTypes[g.band]"
+                size="small"
+                class="mr-1"
+                >{{ g.score }}</ElTag
+              >
+              <span v-if="!gateList(row.events).length" class="text-g-500">—</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn prop="elapsed" label="耗时 (ms)" width="110" />
+          <ElTableColumn label="追踪" width="90">
+            <template #default="{ row }">
+              <ElTag :type="row.traced ? 'success' : 'info'" size="small">{{
+                row.traced ? "已追踪" : "未追踪"
+              }}</ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn width="100">
+            <template #default="{ $index }">
+              <ElButton link type="primary" @click="openTrace($index)">查看过程</ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+      </template>
     </ElCard>
   </div>
 </template>
@@ -150,6 +196,7 @@ async function upload() {
   if (!input?.files?.[0]) return;
   try {
     await loadReport(input.files[0]);
+    ElMessage.success("评测报告已导入");
   } catch {
     ElMessage.error("无法读取，请使用评测器导出的 JSON 详细报告");
   } finally {
@@ -170,22 +217,44 @@ function avg(values: (number | null | undefined)[]) {
   return valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
 }
 
-const metrics = computed(() => ({
-  上下文事实保留率: avg(anchored.value.map((s) => s.fact_trace?.retrieval_retention)),
-  答案事实保留率: avg(anchored.value.map((s) => s.fact_trace?.answer_retention)),
-  上下文召回率: avg(samples.value.map((s) => s.scores.context_recall)),
-  上下文精确率: avg(samples.value.map((s) => s.scores.context_precision)),
-}));
+const metrics = computed(() => [
+  {
+    label: "上下文事实保留率",
+    value: avg(anchored.value.map((s) => s.fact_trace?.retrieval_retention)),
+    icon: "ri:file-shield-2-line",
+  },
+  {
+    label: "答案事实保留率",
+    value: avg(anchored.value.map((s) => s.fact_trace?.answer_retention)),
+    icon: "ri:chat-check-line",
+  },
+  {
+    label: "上下文召回率",
+    value: avg(samples.value.map((s) => s.scores.context_recall)),
+    icon: "ri:search-eye-line",
+  },
+  {
+    label: "上下文精确率",
+    value: avg(samples.value.map((s) => s.scores.context_precision)),
+    icon: "ri:focus-3-line",
+  },
+]);
 
 const offlineStats = computed(() =>
-  Object.entries(metrics.value).map(([label, value]) => ({
-    label,
-    value: value == null ? undefined : Number((value * 100).toFixed(1)),
+  metrics.value.map((item) => ({
+    ...item,
+    value: item.value == null ? null : Number((item.value * 100).toFixed(1)),
   }))
 );
 
 const events = computed(() => runs.value.flatMap((r) => r.events));
 const gates = computed(() => events.value.filter((e) => e.stage === "gate"));
+
+const bandTypes: Record<string, "success" | "warning" | "danger"> = {
+  high: "success",
+  ambiguous: "warning",
+  low: "danger",
+};
 
 const onlineStats = computed(() => {
   const traced = runs.value.some((r) => r.traced);
@@ -195,37 +264,39 @@ const onlineStats = computed(() => {
   return [
     {
       label: "平均置信度",
-      value: confidence == null ? undefined : Number(confidence.toFixed(3)),
-      decimals: 3,
-      unit: "P_conf",
+      value: confidence == null ? "—" : confidence.toFixed(3),
+      hint: "Mean - λ·Var",
     },
     {
       label: "BM25 补召回",
-      value: traced ? events.value.filter((e) => e.stage === "supplement").length : undefined,
-      decimals: 0,
-      unit: "次",
+      value: traced ? String(events.value.filter((e) => e.stage === "supplement").length) : "—",
+      hint: "轮次",
     },
     {
-      label: "平均预算裁剪",
-      value: removed == null ? undefined : Number(removed.toFixed(0)),
-      decimals: 0,
-      unit: "字符",
+      label: "上下文压缩量",
+      value: removed == null ? "—" : String(Math.round(removed)),
+      hint: "按预算裁剪的字符数",
     },
     {
       label: "平均耗时",
-      value: elapsed == null ? undefined : Number(elapsed.toFixed(0)),
-      decimals: 0,
-      unit: "ms",
+      value: elapsed == null ? "—" : String(Math.round(elapsed)),
+      hint: "毫秒（含网络传输）",
     },
   ];
 });
 
-function scores(list: typeof events.value) {
-  return (
-    list
-      .filter((e) => e.stage === "gate")
-      .map((e) => e.score?.toFixed(3))
-      .join(" / ") || "—"
-  );
+function gateList(list: typeof events.value) {
+  return list
+    .filter((e) => e.stage === "gate")
+    .map((e) => ({ score: e.score?.toFixed(3) ?? "—", band: e.band ?? "" }));
 }
 </script>
+
+<style scoped>
+.patent-dashboard {
+  overflow-y: auto;
+}
+.patent-dashboard > :deep(.el-card) {
+  flex-shrink: 0;
+}
+</style>

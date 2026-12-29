@@ -1,23 +1,25 @@
+<!-- 折叠前后对照：左侧命中叶子原文，右侧父摘要与保留事实。 -->
 <template>
-  <article>
-    <div class="bar">
-      <strong
-        >命中 {{ group.leaves.length }} 个叶子
-        <template v-if="group.threshold != null">
-          / 折叠阈值 {{ group.threshold }}</template
-        ></strong
-      >
-      <el-tag :type="group.folded ? 'success' : 'info'">{{
-        group.folded ? group.reason : "保留叶子 · " + group.reason
-      }}</el-tag>
+  <article class="fold">
+    <div class="fold-header">
+      <div class="flex flex-wrap items-center gap-2">
+        <ElTag type="primary" effect="plain">命中 {{ group.leaves.length }} 个叶子</ElTag>
+        <ElTag v-if="group.threshold != null" size="small" effect="plain"
+          >折叠阈值 {{ group.threshold }}</ElTag
+        >
+        <ElTag :type="group.folded ? 'success' : 'info'" size="small" effect="plain">{{
+          group.folded ? group.reason : "保留叶子 · " + group.reason
+        }}</ElTag>
+      </div>
+      <span class="text-sm text-g-500">父节点 {{ group.parent || "未关联" }}</span>
     </div>
-    <small>父节点 {{ group.parent || "未关联" }}</small>
     <div class="pair">
-      <div>
-        <h4>折叠前 · 命中原文</h4>
+      <div class="fold-panel">
+        <div class="fold-panel__title">折叠前 · 命中原文</div>
         <details v-for="(leaf, i) in group.leaves" :id="prefix + '-' + leaf.id" :key="leaf.id">
           <summary>
-            {{ i + 1 }}　{{ leaf.title }}<small>{{ leaf.source }}</small>
+            <span class="fold-leaf__title">{{ i + 1 }}. {{ leaf.title }}</span>
+            <ElTag size="small" effect="plain" class="ml-2">{{ leaf.source }}</ElTag>
             <span class="excerpt"
               >{{ leaf.text.slice(0, 80) }}{{ leaf.text.length > 80 ? "…" : "" }}</span
             >
@@ -30,22 +32,32 @@
           </div>
         </details>
       </div>
-      <div>
-        <h4>{{ group.folded ? "折叠后 · 父摘要与事实" : "判断结果" }}</h4>
+      <div class="fold-panel">
+        <div class="fold-panel__title">
+          {{ group.folded ? "折叠后 · 父摘要与事实" : "判断结果" }}
+        </div>
         <template v-if="group.folded">
-          <p class="abstract">{{ group.summary || "摘要为空" }}</p>
-          <small v-if="!selected.length">没有绑定关键事实</small>
+          <div class="abstract">{{ group.summary || "摘要为空" }}</div>
+          <div v-if="!selected.length" class="text-sm text-g-500">没有绑定关键事实</div>
           <button
             v-for="fact in selected"
             :key="fact.content"
             type="button"
+            class="fact"
             @click="$emit('locate', prefix + '-' + fact.node)"
           >
-            {{ fact.content }}
-            <small v-if="!group.summary?.includes(fact.content)">摘要未逐字包含 · 已保留原句</small>
+            <span>{{ fact.content }}</span>
+            <small v-if="!group.summary?.includes(fact.content)"
+              >摘要未逐字包含 · 已保留原句</small
+            >
           </button>
         </template>
-        <p v-else>{{ group.reason }}，本组原文没有被父摘要替换。</p>
+        <ElAlert
+          v-else
+          type="info"
+          :closable="false"
+          :title="group.reason + '，本组原文没有被父摘要替换。'"
+        />
       </div>
     </div>
   </article>
@@ -76,58 +88,77 @@ function highlight(leaf: Leaf) {
 }
 </script>
 <style scoped>
-article {
-  margin-top: 16px;
+.fold {
+  margin-top: 12px;
   overflow-wrap: anywhere;
+}
+.fold-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 .pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
-  margin-top: 10px;
 }
-.pair > div {
+.fold-panel {
   min-width: 0;
-  background: var(--el-fill-color-light);
   padding: 14px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 10px;
 }
-h4 {
-  margin: 0 0 12px;
+.fold-panel__title {
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
 }
 details,
-button {
+button.fact {
   display: block;
   width: 100%;
   box-sizing: border-box;
   padding: 10px;
   background: var(--el-bg-color);
-  border: 0;
-  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
   margin-top: 8px;
   text-align: left;
   font: inherit;
   color: inherit;
 }
 summary,
-button {
+button.fact {
   cursor: pointer;
   line-height: 1.65;
 }
-button {
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+.fold-leaf__title {
+  font-weight: 500;
+}
+button.fact {
   border-left: 3px solid var(--el-color-success);
 }
-button small {
-  color: var(--el-color-warning);
-}
-small {
+button.fact small {
   display: block;
   margin-top: 5px;
-  color: var(--el-text-color-secondary);
+  color: var(--el-color-warning);
+  font-size: 12px;
 }
 .excerpt {
   display: block;
   margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 details[open] .excerpt {
   display: none;
@@ -141,14 +172,16 @@ mark {
   background: var(--el-color-success-light-8);
   color: var(--el-text-color-primary);
 }
-.pair p.abstract {
+.abstract {
   border-left: 3px solid var(--el-color-primary);
   padding: 10px;
+  margin: 0;
   background: var(--el-color-primary-light-9);
+  border-radius: 0 8px 8px 0;
 }
-@media (max-width: 620px) {
+@media (width <= 720px) {
   .pair {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

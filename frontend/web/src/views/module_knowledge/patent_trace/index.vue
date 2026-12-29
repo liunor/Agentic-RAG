@@ -1,7 +1,7 @@
-<!-- 单次问答过程：左提问、右实验追踪，复用知识问答的 FaWorkbench / FaSidePanel 布局。 -->
+<!-- 单次问答过程：左侧提问与答案，右侧按 S1-S4 顺序展示检索、折叠、事实保留与补召回。 -->
 <template>
   <div class="fa-full-height patent-trace-page">
-    <FaWorkbench :side-width="400" :side-height="360">
+    <FaWorkbench :side-width="420" :side-height="360">
       <template #side>
         <FaSidePanel title="本次问答" class="patent-side">
           <div class="patent-dialog">
@@ -10,7 +10,7 @@
             </p>
             <ElSkeleton v-if="pending" :rows="5" animated />
             <template v-else-if="current">
-              <div class="flex items-center justify-between gap-2">
+              <div class="dialog-meta">
                 <span class="font-semibold">回答</span>
                 <span class="text-sm text-g-500"
                   >{{ current.elapsed }} ms · {{ evidence.length }} 条编号证据</span
@@ -26,6 +26,7 @@
               <span v-if="evidence.length" class="text-sm text-g-500"
                 >点击编号查看对应证据。引用由模型标注，请对照原文核实。</span
               >
+              <ElTag v-if="!current.traced" type="warning" effect="plain">未收到追踪</ElTag>
             </template>
             <FaEmptyState
               v-else
@@ -70,7 +71,10 @@
       <ElCard class="patent-main-card">
         <template #header>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-semibold">实验过程</span>
+            <div class="flex items-center gap-2">
+              <span class="font-semibold">实验过程</span>
+              <ElTag v-if="current" effect="plain">{{ rounds.length }} 轮检索</ElTag>
+            </div>
             <span class="text-sm text-g-500">检索 → 折叠 → 事实保留 → 补召回 → 生成</span>
           </div>
         </template>
@@ -88,7 +92,7 @@
             :closable="false"
             show-icon
           />
-          <div v-else :key="current.question + current.elapsed">
+          <div v-else :key="current.question + current.elapsed" class="trace">
             <ElAlert
               v-if="!rounds.length"
               type="info"
@@ -96,157 +100,307 @@
               :closable="false"
               show-icon
             />
-            <template v-for="(round, r) in rounds" :key="r">
-              <div class="sub">
-                <b>任务 {{ round.task }} · 第 {{ round.round }} 次检索</b> {{ round.query }}
+            <section v-for="(round, r) in rounds" :key="r" class="trace-round">
+              <div class="trace-round__head">
+                <ElTag type="primary" effect="dark">任务 {{ round.task }}</ElTag>
+                <span class="font-medium">第 {{ round.round }} 次检索</span>
+                <span class="text-sm text-g-500">{{ round.query }}</span>
               </div>
-              <details class="step">
+
+              <details class="trace-step" open>
                 <summary>
-                  <b>01</b> 匹配叶子 <small>{{ round.groups?.length }} 组</small>
+                  <span class="trace-step__index">01</span>
+                  <span class="trace-step__title">匹配叶子</span>
+                  <ElTag size="small" effect="plain" class="ml-auto"
+                    >{{ round.groups?.length }} 组</ElTag
+                  >
                 </summary>
-                <p v-if="round.reason">{{ round.reason }}</p>
-                <p v-else-if="!round.groups?.length">主索引未返回命中叶子</p>
-                <article v-for="g in round.groups" :key="g.parent">
-                  <strong>父节点 {{ g.parent || "未关联" }}</strong>
-                  <details v-for="leaf in g.leaves" :key="leaf.id" class="row">
-                    <summary>
-                      {{ leaf.title }} · {{ leaf.source
-                      }}<span class="preview"
-                        >{{ leaf.text.slice(0, 95) }}{{ leaf.text.length > 95 ? "…" : "" }}</span
-                      >
-                    </summary>
-                    <p>叶子 {{ leaf.id }} 父节点 {{ g.parent || "—" }}</p>
-                    <p>
-                      稠密排名 {{ leaf.dense ?? "—" }} BM25 排名 {{ leaf.sparse ?? "—" }}<br />RRF
-                      融合排序 {{ num(leaf.rrf) }} 原始余弦（置信度） {{ num(leaf.cosine) }}
-                    </p>
-                    <small
-                      >V_embed {{ leaf.embed.join("、") || "正文" }}<br />V_llm {{
-                        leaf.llm.join("、") || "正文"
-                      }}</small
-                    >
-                  </details>
-                </article>
-              </details>
-              <details class="step" open>
-                <summary>
-                  <b>02</b> 判断并执行折叠
-                  <small>{{ round.groups?.filter((g) => g.folded && !g.keep).length }} 组替换</small>
-                </summary>
-                <p v-if="!round.groups?.length">没有叶子参与折叠</p>
-                <FoldComparison
-                  v-for="(g, k) in round.groups"
-                  :key="g.parent"
-                  :group="g"
-                  :prefix="'leaf-' + r + '-' + k"
-                  @locate="locate"
-                />
-              </details>
-              <details class="step" open>
-                <summary><b>03</b> Top-K 关键事实</summary>
-                <p v-if="!round.groups?.some((g) => g.candidates.length)">
-                  本轮没有候选事实评分记录
-                </p>
-                <template v-for="(g, k) in round.groups" :key="g.parent">
-                  <article v-if="g.candidates.length">
-                    <small>父节点 {{ g.parent }}</small>
-                    <div
-                      class="row"
-                      v-for="(f, j) in g.candidates.filter((c) => c.selected)"
-                      :key="j"
-                    >
-                      <details>
-                        <summary>
-                          <ElTag type="success">{{ types[f.kind] || f.kind }}</ElTag
-                          > {{ f.content }}
-                        </summary>
-                        <p>{{ formula(f) }}</p>
-                      </details>
-                      <div class="source">
-                        <ElButton
-                          link
-                          type="primary"
-                          @click="locate('leaf-' + r + '-' + k + '-' + f.node)"
-                          >↗ {{ f.source }} · 定位叶子</ElButton
-                        >
-                      </div>
+                <div class="trace-step__body">
+                  <ElAlert
+                    v-if="round.reason"
+                    type="info"
+                    :closable="false"
+                    :title="round.reason"
+                    show-icon
+                  />
+                  <div v-else-if="!round.groups?.length" class="text-sm text-g-500">
+                    主索引未返回命中叶子
+                  </div>
+                  <div v-for="(g, k) in round.groups" :key="g.parent" class="trace-group">
+                    <div class="trace-group__head">
+                      <span class="font-semibold">命中 {{ g.leaves.length }} 个叶子</span>
+                      <ElTag size="small" effect="plain">父节点 {{ g.parent || "未关联" }}</ElTag>
                     </div>
-                    <details>
-                      <summary>候选排名 · {{ g.candidates.length }} 句</summary>
-                      <p v-for="(f, j) in g.candidates" :key="j">
-                        {{ j + 1 }} {{ f.selected ? "入选" : "未入选" }} · {{ f.content
-                        }}<br /><small>{{ formula(f) }}</small>
-                      </p>
-                    </details>
-                  </article>
-                </template>
-              </details>
-              <details class="step" open>
-                <summary><b>04</b> 置信度与补召回</summary>
-                <p v-if="!round.checks.length">本轮未记录置信度判定</p>
-                <article v-for="(e, j) in round.checks" :key="j">
-                  <template v-if="e.stage === 'gate'">
-                    <strong>P_conf {{ num(e.score) }} {{ bands[e.band ?? ""] }}置信度</strong>
-                    <template v-if="e.low != null && e.high != null && e.score != null">
-                      <div class="scale" :aria-label="'置信度 ' + e.score">
-                        <div :style="{ width: position(e.low, e.score) }">低</div>
-                        <div
-                          :style="{ width: position(e.high - e.low + Math.min(0, e.score), e.score) }"
+                    <details
+                      v-for="leaf in g.leaves"
+                      :key="leaf.id"
+                      :id="'leaf-' + r + '-' + k + '-' + leaf.id"
+                      class="trace-item"
+                    >
+                      <summary>
+                        <span class="trace-item__title">{{ leaf.title }}</span>
+                        <ElTag size="small" effect="plain">{{ leaf.source }}</ElTag>
+                        <span class="trace-item__preview"
+                          >{{ leaf.text.slice(0, 120)
+                          }}{{ leaf.text.length > 120 ? "…" : "" }}</span
                         >
-                          模糊
-                        </div>
-                        <div>高</div>
-                        <i :style="{ left: position(e.score, e.score) }" />
+                      </summary>
+                      <ElDescriptions :column="2" size="small" border class="mt-3">
+                        <ElDescriptionsItem label="叶子 ID">{{ leaf.id }}</ElDescriptionsItem>
+                        <ElDescriptionsItem label="父节点">{{ g.parent || "—" }}</ElDescriptionsItem>
+                        <ElDescriptionsItem label="稠密排名">{{
+                          leaf.dense ?? "—"
+                        }}</ElDescriptionsItem>
+                        <ElDescriptionsItem label="BM25 排名">{{
+                          leaf.sparse ?? "—"
+                        }}</ElDescriptionsItem>
+                        <ElDescriptionsItem label="RRF 得分">{{
+                          num(leaf.rrf)
+                        }}</ElDescriptionsItem>
+                        <ElDescriptionsItem label="原始余弦">{{
+                          num(leaf.cosine)
+                        }}</ElDescriptionsItem>
+                        <ElDescriptionsItem label="V_embed" :span="2">{{
+                          leaf.embed.join("、") || "正文"
+                        }}</ElDescriptionsItem>
+                        <ElDescriptionsItem label="V_llm" :span="2">{{
+                          leaf.llm.join("、") || "正文"
+                        }}</ElDescriptionsItem>
+                      </ElDescriptions>
+                    </details>
+                  </div>
+                </div>
+              </details>
+
+              <details class="trace-step" open>
+                <summary>
+                  <span class="trace-step__index">02</span>
+                  <span class="trace-step__title">判断并执行折叠</span>
+                  <ElTag size="small" effect="plain" class="ml-auto"
+                    >{{ round.groups?.filter((g) => g.folded && !g.keep).length }} 组替换</ElTag
+                  >
+                </summary>
+                <div class="trace-step__body">
+                  <div v-if="!round.groups?.length" class="text-sm text-g-500">
+                    没有叶子参与折叠
+                  </div>
+                  <FoldComparison
+                    v-for="(g, k) in round.groups"
+                    :key="g.parent"
+                    :group="g"
+                    :prefix="'leaf-' + r + '-' + k"
+                    @locate="locate"
+                  />
+                </div>
+              </details>
+
+              <details class="trace-step" open>
+                <summary>
+                  <span class="trace-step__index">03</span>
+                  <span class="trace-step__title">Top-K 关键事实</span>
+                </summary>
+                <div class="trace-step__body">
+                  <div
+                    v-if="!round.groups?.some((g) => g.candidates.length)"
+                    class="text-sm text-g-500"
+                  >
+                    本轮没有候选事实评分记录
+                  </div>
+                  <div v-for="(g, k) in round.groups" :key="g.parent">
+                    <template v-if="g.candidates.length">
+                      <div class="mb-2 flex flex-wrap items-center gap-2">
+                        <span class="font-semibold">入选事实</span>
+                        <ElTag size="small" effect="plain">父节点 {{ g.parent }}</ElTag>
                       </div>
-                      <details>
-                        <summary>计算参数</summary>
-                        <p>
-                          均值 {{ num(e.mean) }} 方差 {{ num(e.variance) }} λ {{ e.penalty
-                          }}<br />τ_low {{ e.low }} τ_high {{ e.high }} 预算裁剪
-                          {{ e.removed }} 字符
-                        </p>
+                      <ElTable
+                        :data="g.candidates.filter((c) => c.selected)"
+                        size="small"
+                        border
+                      >
+                        <ElTableColumn label="类型" width="96">
+                          <template #default="{ row }">
+                            <ElTag size="small" type="success" effect="plain">{{
+                              types[row.kind] || row.kind
+                            }}</ElTag>
+                          </template>
+                        </ElTableColumn>
+                        <ElTableColumn prop="content" label="原文" min-width="260" />
+                        <ElTableColumn label="得分" width="92">
+                          <template #default="{ row }">{{ num(row.score) }}</template>
+                        </ElTableColumn>
+                        <ElTableColumn
+                          prop="source"
+                          label="来源"
+                          width="180"
+                          show-overflow-tooltip
+                        />
+                        <ElTableColumn label="操作" width="120">
+                          <template #default="{ row }">
+                            <ElButton
+                              link
+                              type="primary"
+                              @click="locate('leaf-' + r + '-' + k + '-' + row.node)"
+                              >定位叶子</ElButton
+                            >
+                          </template>
+                        </ElTableColumn>
+                      </ElTable>
+                      <details class="trace-sub">
+                        <summary>候选排名 · {{ g.candidates.length }} 句</summary>
+                        <ElTable :data="g.candidates" size="small" class="mt-2">
+                          <ElTableColumn type="index" label="#" width="50" />
+                          <ElTableColumn label="结果" width="86">
+                            <template #default="{ row }">
+                              <ElTag
+                                size="small"
+                                :type="row.selected ? 'success' : 'info'"
+                                effect="plain"
+                                >{{ row.selected ? "入选" : "未入选" }}</ElTag
+                              >
+                            </template>
+                          </ElTableColumn>
+                          <ElTableColumn prop="content" label="句子" min-width="240" />
+                          <ElTableColumn label="打分" min-width="220">
+                            <template #default="{ row }">
+                              <span class="text-sm text-g-500">{{ formula(row) }}</span>
+                            </template>
+                          </ElTableColumn>
+                        </ElTable>
                       </details>
                     </template>
-                  </template>
-                  <strong v-if="e.stage === 'missing'"
-                    >缺失实体 {{ e.entities?.join("、") || "无" }}</strong
-                  >
-                  <template v-if="e.stage === 'supplement'">
-                    <b>第 {{ e.round }} 轮 BM25 补召回 · {{ e.items?.length }} 条</b>
-                    <p v-for="(item, n) in e.items" :key="n">
-                      {{ item.content }}<br /><small
-                        >{{ item.entity }} · BM25 {{ num(item.score) }} · {{ item.source }}</small
-                      >
-                    </p>
-                  </template>
-                  <p v-if="e.reason">{{ e.reason }}</p>
-                  <details v-if="e.stage === 'fallback'">
-                    <summary>降级总结使用的上下文</summary>
-                    <pre>{{ e.context }}</pre>
-                  </details>
-                </article>
+                  </div>
+                </div>
               </details>
-            </template>
-            <details class="step" open>
+
+              <details class="trace-step" open>
+                <summary>
+                  <span class="trace-step__index">04</span>
+                  <span class="trace-step__title">置信度与补召回</span>
+                </summary>
+                <div class="trace-step__body">
+                  <div v-if="!round.checks.length" class="text-sm text-g-500">
+                    本轮未记录置信度判定
+                  </div>
+                  <article v-for="(e, j) in round.checks" :key="j" class="trace-check">
+                    <template v-if="e.stage === 'gate'">
+                      <div class="confidence">
+                        <div class="flex flex-wrap items-center gap-3">
+                          <span class="confidence__value">{{ num(e.score) }}</span>
+                          <ElTag :type="bandTypes[e.band ?? '']" effect="plain"
+                            >{{ bands[e.band ?? ""] }}置信度</ElTag
+                          >
+                        </div>
+                        <div class="scale" :aria-label="'置信度 ' + e.score">
+                          <div :style="{ width: position(e.low ?? 0, e.score ?? 0) }">低</div>
+                          <div
+                            :style="{
+                              width: position(
+                                (e.high ?? 0) - (e.low ?? 0) + Math.min(0, e.score ?? 0),
+                                e.score ?? 0
+                              ),
+                            }"
+                          >
+                            模糊
+                          </div>
+                          <div>高</div>
+                          <i :style="{ left: position(e.score ?? 0, e.score ?? 0) }" />
+                        </div>
+                        <ElDescriptions :column="2" size="small" border>
+                          <ElDescriptionsItem label="均值">{{ num(e.mean) }}</ElDescriptionsItem>
+                          <ElDescriptionsItem label="方差">{{
+                            num(e.variance)
+                          }}</ElDescriptionsItem>
+                          <ElDescriptionsItem label="λ">{{ e.penalty }}</ElDescriptionsItem>
+                          <ElDescriptionsItem label="预算裁剪"
+                            >{{ e.removed }} 字符</ElDescriptionsItem
+                          >
+                          <ElDescriptionsItem label="τ_low">{{ e.low }}</ElDescriptionsItem>
+                          <ElDescriptionsItem label="τ_high">{{ e.high }}</ElDescriptionsItem>
+                        </ElDescriptions>
+                      </div>
+                    </template>
+                    <template v-if="e.stage === 'missing'">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold">缺失实体</span>
+                        <template v-if="e.entities?.length">
+                          <ElTag
+                            v-for="entity in e.entities"
+                            :key="entity"
+                            type="warning"
+                            effect="plain"
+                            >{{ entity }}</ElTag
+                          >
+                        </template>
+                        <span v-else class="text-sm text-g-500">无</span>
+                      </div>
+                    </template>
+                    <template v-if="e.stage === 'supplement'">
+                      <div class="mb-2 flex flex-wrap items-center gap-2">
+                        <span class="font-semibold"
+                          >第 {{ e.round }} 轮 BM25 补召回 · {{ e.items?.length }} 条</span
+                        >
+                      </div>
+                      <ElTable :data="e.items ?? []" size="small" border>
+                        <ElTableColumn prop="content" label="补回原文" min-width="260" />
+                        <ElTableColumn prop="entity" label="实体" width="110" />
+                        <ElTableColumn label="BM25" width="92">
+                          <template #default="{ row }">{{ num(row.score) }}</template>
+                        </ElTableColumn>
+                        <ElTableColumn
+                          prop="source"
+                          label="来源"
+                          width="180"
+                          show-overflow-tooltip
+                        />
+                      </ElTable>
+                    </template>
+                    <ElAlert
+                      v-if="e.reason"
+                      type="info"
+                      :closable="false"
+                      :title="e.reason"
+                      show-icon
+                    />
+                    <details v-if="e.stage === 'fallback'" class="trace-sub">
+                      <summary>降级总结使用的上下文</summary>
+                      <pre>{{ e.context }}</pre>
+                    </details>
+                  </article>
+                </div>
+              </details>
+            </section>
+
+            <details class="trace-step" open>
               <summary>
-                <b>05</b> 生成证据 <small>{{ evidence.length }} 条编号证据</small>
-              </summary>
-              <p v-if="!evidence.length">没有可逐条引用的完整检索证据</p>
-              <article v-for="item in evidence" :id="'proof-' + item.id" :key="item.id">
-                <b>[{{ item.id }}] {{ types[item.type] || "其他证据" }}</b>
-                <p>{{ item.text }}</p>
-                <ElButton
-                  v-if="item.node && findLeaf(item.node, item.task)"
-                  link
-                  type="primary"
-                  @click="locate(findLeaf(item.node, item.task))"
-                  >回到命中叶子 ↗</ElButton
+                <span class="trace-step__index">05</span>
+                <span class="trace-step__title">生成证据</span>
+                <ElTag size="small" effect="plain" class="ml-auto"
+                  >{{ evidence.length }} 条编号证据</ElTag
                 >
-              </article>
-              <details v-if="generation?.context">
-                <summary>最终生成使用的全部任务结果</summary>
-                <pre>{{ generation.context }}</pre>
-              </details>
+              </summary>
+              <div class="trace-step__body">
+                <div v-if="!evidence.length" class="text-sm text-g-500">
+                  没有可逐条引用的完整检索证据
+                </div>
+                <article v-for="item in evidence" :id="'proof-' + item.id" :key="item.id" class="evidence">
+                  <div class="flex items-center gap-2">
+                    <ElTag type="primary" effect="dark">[{{ item.id }}]</ElTag>
+                    <b>{{ types[item.type] || "其他证据" }}</b>
+                  </div>
+                  <p>{{ item.text }}</p>
+                  <ElButton
+                    v-if="item.node && findLeaf(item.node, item.task)"
+                    link
+                    type="primary"
+                    @click="locate(findLeaf(item.node, item.task))"
+                    >回到命中叶子 ↗</ElButton
+                  >
+                </article>
+                <details v-if="generation?.context" class="trace-sub">
+                  <summary>最终生成使用的全部任务结果</summary>
+                  <pre>{{ generation.context }}</pre>
+                </details>
+              </div>
             </details>
           </div>
         </div>
@@ -276,6 +430,11 @@ const types: Record<string, string> = {
   key_fact: "保留事实",
   supplement: "补充线索",
   section_summary: "父摘要",
+};
+const bandTypes: Record<string, "success" | "warning" | "danger"> = {
+  high: "success",
+  ambiguous: "warning",
+  low: "danger",
 };
 async function submit() {
   if (pending.value || !question.value.trim()) return;
@@ -315,7 +474,7 @@ const rounds = computed(() =>
 function findLeaf(node: string, task?: number) {
   for (const [r, round] of rounds.value.entries()) {
     if (task != null && round.task !== task) continue;
-    const k = round.groups?.findIndex((g) => g.leaves.some((l) => l.id === node));
+    const k = round.groups?.findIndex((group) => group.leaves.some((l) => l.id === node));
     if (k != null && k >= 0) return "leaf-" + r + "-" + k + "-" + node;
   }
   return "";
@@ -341,7 +500,7 @@ function formula(f: Candidate) {
     num(f.similarity) +
     "（" +
     f.method +
-    "） × α " +
+    "）× α " +
     f.alpha +
     " + 实体密度 " +
     num(f.density) +
@@ -378,11 +537,18 @@ function position(value: number, score: number) {
   border-radius: 14px 14px 2px 14px;
   white-space: pre-wrap;
 }
+.dialog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
 .answer {
   white-space: pre-wrap;
   line-height: 1.95;
-  margin: 6px 0;
-  font-size: 16px;
+  margin: 4px 0;
+  font-size: 15px;
 }
 .ref {
   color: var(--el-color-primary);
@@ -390,6 +556,7 @@ function position(value: number, score: number) {
   border-radius: 4px;
   background: var(--el-color-primary-light-9);
   cursor: pointer;
+  padding: 0 2px;
 }
 .patent-main-card {
   display: flex;
@@ -403,6 +570,7 @@ function position(value: number, score: number) {
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
+  padding: 16px;
   overflow: hidden;
 }
 .patent-main-scroll {
@@ -413,50 +581,123 @@ function position(value: number, score: number) {
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-.preview {
-  display: block;
-  margin: 6px 0;
+.trace-round {
+  margin-bottom: 18px;
+}
+.trace-round__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+}
+.trace-step {
+  margin-top: 10px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 10px;
+}
+.trace-step > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.trace-step > summary::-webkit-details-marker {
+  display: none;
+}
+.trace-step > summary::after {
+  content: "›";
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  transition: transform 0.2s;
+}
+.trace-step[open] > summary::after {
+  transform: rotate(90deg);
+}
+.trace-step__index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  font-size: 12px;
+}
+.trace-step__title {
+  font-size: 15px;
+}
+.trace-step__body {
+  padding: 0 14px 14px;
+}
+.trace-group {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--el-fill-color-lighter);
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+}
+.trace-group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.trace-item {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+.trace-item > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.trace-item > summary::-webkit-details-marker {
+  display: none;
+}
+.trace-item__title {
+  font-weight: 500;
+}
+.trace-item__preview {
+  width: 100%;
+  margin-top: 4px;
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
-.sub {
-  padding: 12px;
-  background: var(--el-fill-color-light);
-  border-radius: 8px;
-  margin: 16px 0;
-}
-.step {
-  border-bottom: 1px solid var(--el-border-color-light);
-  padding: 15px 0;
-}
-summary {
-  cursor: pointer;
-}
-.step > summary {
-  font-size: 16px;
-  font-weight: 600;
-}
-.step > summary b {
-  margin: 0 10px;
-}
-.step > summary small {
-  float: right;
-  font-weight: 400;
-}
-article,
-.row {
+.trace-check {
   padding: 12px 0;
 }
-article + article,
-.row + .row {
+.trace-check + .trace-check {
   border-top: 1px dashed var(--el-border-color);
+}
+.confidence__value {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .scale {
   display: flex;
   position: relative;
-  margin: 16px 0;
+  margin: 18px 0;
   font-size: 13px;
   text-align: center;
+}
+.scale div {
+  padding: 6px 0;
 }
 .scale div:first-child {
   background: var(--el-color-danger-light-8);
@@ -473,6 +714,34 @@ article + article,
   top: -5px;
   bottom: -5px;
   border-left: 3px solid var(--el-text-color-primary);
+}
+.trace-sub {
+  margin-top: 10px;
+}
+.trace-sub > summary {
+  cursor: pointer;
+  color: var(--el-color-primary);
+  font-size: 14px;
+}
+.trace-sub pre {
+  margin-top: 8px;
+  padding: 10px;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 13px;
+}
+.evidence {
+  padding: 12px;
+  margin-top: 10px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+.evidence p {
+  margin: 8px 0;
+  white-space: pre-wrap;
 }
 @media (width <= 1024px) {
   .patent-trace-page {
