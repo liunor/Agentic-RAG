@@ -1,0 +1,92 @@
+{
+  "name": "示例黄金数据集",
+  "description": "RAG 评测示例数据集 — 删除此文件中的样本，替换为你自己的真实问题",
+  "version": "1.0",
+  "samples": [
+    {
+      "id": "text_001",
+      "question": "公司的年度营业收入是多少？",
+      "ground_truth": "根据年报，公司2024年度营业收入为12.5亿元，同比增长15.3%。",
+      "reference_chunks": [
+        {
+          "text": "2024年度，公司实现营业收入12.5亿元，较上年同期增长15.3%，创历史新高。",
+          "source": "2024年年度报告.pdf",
+          "page_num": 8,
+          "section_path": ["第二章 经营情况", "一、主要财务指标"],
+          "chunk_type": "text"
+        }
+      ],
+      "eval_type": "text",
+      "expected_pages": [8],
+      "expected_doc": "2024年年度报告.pdf"
+    },
+    {
+      "id": "table_001",
+      "question": "合同中各方的权利义务清单是什么？",
+      "ground_truth": "甲方负责提供场地和设备，乙方负责提供技术服务，丙方负责质量验收。",
+      "reference_chunks": [
+        {
+          "text": "甲方 | 提供场地和设备 | 承担场地费用\n乙方 | 提供技术服务 | 承担服务费用\n丙方 | 质量验收 | 承担验收费用",
+          "source": "服务合同.pdf",
+          "page_num": 5,
+          "section_path": ["第三条 权利义务"],
+          "chunk_type": "table"
+        }
+      ],
+      "eval_type": "table",
+      "expected_pages": [5],
+      "expected_doc": "服务合同.pdf"
+    },
+    {
+      "id": "chart_001",
+      "question": "销售额趋势图显示了什么规律？",
+      "ground_truth": "图表显示销售额从Q1到Q4逐季增长，其中Q3增速最快，环比增长约28%。",
+      "reference_chunks": [
+        {
+          "text": "图表描述：折线图显示2024年四季度销售额趋势，Q1为2.1亿，Q2为2.8亿，Q3为3.6亿（环比+28%），Q4为4.0亿。",
+          "source": "业绩分析报告.pdf",
+          "page_num": 12,
+          "section_path": ["第三章 销售分析"],
+          "chunk_type": "image_summary"
+        }
+      ],
+      "eval_type": "chart",
+      "expected_pages": [12],
+      "expected_doc": "业绩分析报告.pdf"
+    },
+    {
+      "id": "ocr_001",
+      "question": "扫描合同中的合同编号是什么？",
+      "ground_truth": "合同编号为 HT-2024-003857，签订日期为2024年3月15日。",
+      "reference_chunks": [
+        {
+          "text": "合同编号：HT-2024-003857\n签订日期：2024年3月15日\n有效期：一年",
+          "source": "扫描合同.pdf",
+          "page_num": 1,
+          "section_path": [],
+          "chunk_type": "text"
+        }
+      ],
+      "eval_type": "ocr",
+      "expected_pages": [1],
+      "expected_doc": "扫描合同.pdf"
+    },
+    {
+      "id": "mixed_001",
+      "question": "第二章第三节的主要内容是什么？",
+      "ground_truth": "第二章第三节介绍了公司的核心竞争力，包括技术壁垒、市场份额和品牌优势三个维度。",
+      "reference_chunks": [
+        {
+          "text": "第三节 核心竞争力分析\n公司核心竞争力主要体现在以下三个维度：技术壁垒、市场份额和品牌优势。",
+          "source": "战略规划文档.pdf",
+          "page_num": 23,
+          "section_path": ["第二章 竞争分析", "第三节 核心竞争力分析"],
+          "chunk_type": "text"
+        }
+      ],
+      "eval_type": "mixed",
+      "expected_pages": [23, 24],
+      "expected_doc": "战略规划文档.pdf"
+    }
+  ]
+}
