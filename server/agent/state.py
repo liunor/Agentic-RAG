@@ -70,6 +70,7 @@ class RagInternalState(TypedDict):
     # ===== 继承自外层的任务信息  =====
     task_id: int        # 当前正在处理的任务 ID (关联回全局的 tasks)
     query: str          # Planner 规划出的具体搜索词或描述
+    user_query: str     # 用户原始问题（S31/S32 与最终生成口径）
     query_type: str     # Planner 判定的检索分辨率 (macro/micro/mixed)
     enable_web_search: bool
 
@@ -77,6 +78,8 @@ class RagInternalState(TypedDict):
 
     # ==== RAG 循环控制参数 ====
     rag_loop_count: int
+    leap_count: int
+    supplement_added_count: int
 
     # ==== RAG 检索数据池 ====
     visited_nodes: Annotated[List[str], merge_unique_list]  # Context Tracker
@@ -84,7 +87,15 @@ class RagInternalState(TypedDict):
     rag_trajectory: Annotated[List[dict], operator.add]     # 工具调用流水
     rag_judgement_passed: bool                              # 判官是否通过 (控制路由)
     rag_judgement_reason: str                               # 判官打回理由 (用于反思)
-    rag_missing_entity: str                                 # 用于存放判官提取的缺失实体，触发系统级图谱跃迁
+    rag_missing_entity: str                                 # 兼容旧字段：首个缺失实体
+    missing_entities: List[str]                             # DeltaE：规则实体差集
+    supplemented_node_ids: Annotated[List[str], merge_unique_list]  # 已补召回节点，防重复
+
+    # ==== 专利 S3 确定性置信度 ====
+    raw_dense_scores: Annotated[Dict[str, float], operator.or_]  # 叶子 Node_ID → 原始余弦
+    confidence_score: float
+    confidence_band: str                                    # high / ambiguous / low
+    has_key_facts: bool                                      # 是否已拿到折叠前绑定的 H_facts
 
     # ==== LLM 最终裁决 ====
     is_knowledge_sufficient: bool  # LLM 认为知识是否足够（未使用）

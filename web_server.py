@@ -107,7 +107,7 @@ async def _load_memories_parallel(query: str, user_id: str):
 @app.post("/api/chat/stream")
 async def chat_stream_endpoint(request: Request, chat_data: ChatRequest):
     agent_app = request.app.state.agent_app
-    target_id = "shiliu_master"
+    target_id = chat_data.session_id or "shiliu_master"
     config = {"configurable": {"thread_id": target_id}}
 
     # ==========================================================
@@ -145,7 +145,12 @@ async def chat_stream_endpoint(request: Request, chat_data: ChatRequest):
         TOOL_MAP = {
             "web_search": "全网检索", "weather_api": "实时天气", "around_search_api": "周边搜索",
             "get_current_time": "系统时间", "walking_plan_api": "路径规划",
-            "preview_docs": "知识库初筛", "read_chunk": "档案精读","generate_image_tool": "文创视觉生成"
+            "preview_docs": "知识库初筛", "read_chunk": "档案精读",
+            "smart_search": "多路智能检索",
+            "search_pdf": "PDF 检索", "read_page": "PDF 翻页",
+            "extract_table": "PDF 表格提取", "analyze_chart": "PDF 图表理解",
+            "quote_source": "PDF 引用溯源",
+            "generate_image_tool": "文创视觉生成"
         }
 
         async for event in agent_app.astream_events(state, config=config, version="v2"):

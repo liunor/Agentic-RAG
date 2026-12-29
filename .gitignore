@@ -5,6 +5,8 @@ __pycache__/
 *.pyd
 *.py,cover
 .venv/
+.venv-validation/
+.uv-validation-cache/
 venv/
 env/
 .envrc

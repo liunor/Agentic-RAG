@@ -13,7 +13,7 @@ def save_memory_background(query, final_answer, session_id):
     try:
         shiliu_memory.add(
             f"用户的个人特质/偏好(必须中文记录): {query}",
-            user_id="shiliu_master"
+            user_id=session_id or "shiliu_master",
         )
         print("[Synthesizer Background] 长期特质记忆已更新！")
     except Exception as e:
@@ -52,15 +52,9 @@ async def synthesizer_node(state: AgentState) -> dict:
     full_profile_str = f"【核心偏好】:\n{persona}\n\n【相关的往事联想】:\n{recalled_memories}"
 
     # ==== 拼装所有特工的执行结果 ====
+    # RAG 子图已经把 H_facts/来源写入 task.result，外层不再重复读取
+    # RagInternalState（两者是不同状态空间）。
     context_parts = []
-    rag_context_list = state.get("rag_context", [])
-
-    for idx, item in enumerate(rag_context_list):
-        fact = item.get("content", "")
-        source = item.get("source", "未知来源")
-        context_parts.append(f"事实 {idx + 1}: {fact} [来源: 《{source}》]")
-
-    context_str = "\n".join(context_parts)
 
     if not is_chat_only and tasks:
         sorted_tasks = sorted(tasks.values(), key=lambda x: x.get("step", 999))

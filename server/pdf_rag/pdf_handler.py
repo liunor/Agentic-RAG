@@ -57,6 +57,14 @@ class PDFKnowledgeBase:
         Returns:
             List of {chunk_id, text, metadata, distance}
         """
+        # 空库直接返回，避免无意义的 embedding 调用
+        try:
+            collection_count = self._get_collection_count()
+            if collection_count <= 0:
+                return []
+        except Exception:
+            return []
+
         # 计算 query 向量
         query_embedding = settings.embed_model.get_text_embedding(query)
 
@@ -74,7 +82,7 @@ class PDFKnowledgeBase:
         try:
             results = self.collection.query(
                 query_embeddings=[query_embedding],
-                n_results=min(top_k, self._get_collection_count()),
+                n_results=min(top_k, collection_count),
                 where=where if where else None,
                 include=["documents", "metadatas", "distances"],
             )

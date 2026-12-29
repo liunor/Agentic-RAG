@@ -105,6 +105,49 @@ ingestion:
     enable_qa: true       # QA 生成
     qa_nodes: 5
 
+# ============================================================
+# 专利 S2/S3：层级 RAG 关键事实保留与确定性补召回
+# ============================================================
+rag_fact_retention:
+  # 折叠阈值：fixed=固定 3 个命中叶子；ratio=按父节点叶子总数比例
+  merge_mode: "fixed"
+  merge_threshold: 3
+  merge_ratio: 0.3
+  fold_replacement: true       # true=折叠后父节点替换叶子（专利 S24）；false 仅用于消融对比
+
+  # 稠密+稀疏 RRF 的平滑常数 k0（专利 S_RRF 公式）
+  rrf_k0: 60
+  # true=重排只改顺序，保留 RRF 命中集（专利 S23 的叶子集口径）
+  rerank_preserve_membership: true
+
+  # 折叠前关键事实抽取
+  top_k_facts: 5
+  alpha: 0.65                  # Score = alpha * Sim + beta * EntityMatch
+  beta: 0.35
+  entity_density_scale: 1.0    # EntityMatch = 有效实体数/分词长度（专利口径）
+  max_sentences_per_node: 80   # PDF 事实抽取上限；主库折叠叶子全量参与
+  max_fact_nodes: 8            # PDF 事实抽取上限；主库折叠叶子全量参与
+  use_embedding_similarity: true
+  use_smart_search: false       # true=额外挂载 Query Router 的 smart_search 工具
+
+  # 置信度门控 P_conf = Mean - lambda * Var
+  lambda_conf: 1.0             # 专利优选范围 [0.5, 2.0]
+  tau_low: 0.55
+  tau_high: 0.75
+
+  # 确定性补召回预算
+  max_leap: 2                  # 最大补充召回轮数（死锁熔断）
+  max_agent_retries: 1         # 未精读且无关键事实时，允许 Agent 重试次数
+  max_context_chars: 12000     # 补充召回后的上下文长度上限（字符近似）
+  top_k_per_entity: 1         # 专利 S34：每个缺失实体取最高分跨文档段落
+  max_supplement_facts: 6
+  supplement_cross_doc_only: true  # true=严格只补召回其他文档；false=优先跨文档，可回退同文档
+  bm25_k1: 1.5                 # 专利优选范围 [1.2, 2.0]
+  bm25_b: 0.75                 # 专利优选范围 [0.5, 0.8]
+  pdf_top_k: 6                 # PDF 独立索引并入确定性检索的条数
+  include_pdf_in_confidence: false  # S31 置信度只取主知识库命中叶子；PDF 仅作证据
+  enable_dimension_gap_check: true  # 实体已出现但缺事实维度时也补召回
+
 # 第三方服务配置 (MCP Tools)
 tools:
   amap:

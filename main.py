@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 load_dotenv()
 
 os.environ["LANGCHAIN_PROJECT"] = "Agentic RAG"
-def run_ingestion():
+def run_ingestion(force_reindex: bool = False):
     """
     入口一：离线数据处理与知识库构建
     """
@@ -24,7 +24,9 @@ def run_ingestion():
     init_db()
 
     try:
-        asyncio.run(ingestion_manager.run_full_ingestion_async())
+        asyncio.run(
+            ingestion_manager.run_full_ingestion_async(force_reindex=force_reindex)
+        )
         print("\n数据灌装完毕！你的文旅大脑已经装载了最新的知识。")
     except Exception as e:
         print(f"\n灌装过程中发生异常: {e}")
@@ -163,10 +165,15 @@ if __name__ == "__main__":
         default='chat',
         help="运行模式：'ingest' 为知识库数据灌装，'chat' 为启动交互式问答"
     )
+    parser.add_argument(
+        '--force',
+        action='store_true',
+        help="配合 --mode ingest 使用：清空主知识库并强制重新向量化（双视角掩码变更后必须执行）"
+    )
 
     args = parser.parse_args()
 
     if args.mode == 'ingest':
-        run_ingestion()
+        run_ingestion(force_reindex=args.force)
     elif args.mode == 'chat':
         run_chat_loop()

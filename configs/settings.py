@@ -239,6 +239,46 @@ class Settings(BaseSettings):
         }
         return self._deep_merge(defaults, conf)
 
+    @property
+    def rag_fact_config(self):
+        """
+        专利 S2/S3 的关键事实保留配置。
+
+        所有参数都有代码内默认值，YAML 缺省时仍可运行。
+        """
+        conf = self._config.get("rag_fact_retention", {})
+        defaults = {
+            "merge_mode": "fixed",          # fixed | ratio
+            "merge_threshold": 3,
+            "merge_ratio": 0.3,
+            "fold_replacement": True,
+            "rrf_k0": 60,
+            "rerank_preserve_membership": True,
+            "top_k_facts": 5,
+            "alpha": 0.65,
+            "beta": 0.35,
+            "entity_density_scale": 1.0,
+            "max_sentences_per_node": 80,
+            "max_fact_nodes": 8,
+            "use_embedding_similarity": True,
+            "use_smart_search": False,
+            "lambda_conf": 1.0,
+            "tau_low": 0.55,
+            "tau_high": 0.75,
+            "max_leap": 2,
+            "max_agent_retries": 1,
+            "max_context_chars": 12000,
+            "top_k_per_entity": 1,
+            "max_supplement_facts": 6,
+            "supplement_cross_doc_only": True,
+            "bm25_k1": 1.5,
+            "bm25_b": 0.75,
+            "pdf_top_k": 6,
+            "include_pdf_in_confidence": False,
+            "enable_dimension_gap_check": True,
+        }
+        return self._deep_merge(defaults, conf)
+
     model_config = SettingsConfigDict(env_file=str(BASE_DIR / ".env"), extra="ignore")
 
 

@@ -4,6 +4,7 @@ from langgraph.graph import StateGraph, END, START
 from server.agent.state import AgentState, RagInternalState, TaskPlan
 from langchain_core.runnables import RunnableConfig
 
+from configs.settings import settings
 from server.agent.nodes.planner import planner_node
 from server.agent.nodes.fetcher import task_fetcher_node, deadlock_resolver_node
 from server.agent.nodes.sql_agent import sql_agent_node
@@ -29,33 +30,52 @@ def build_rag_subgraph():
     rag_graph.add_edge(START, "rag_retrieve")
     rag_graph.add_edge("rag_retrieve", "grader")
 
-    # ==== 检索评估中心 ====
-    def check_grader_result(state: RagInternalState) -> Literal["retry", "leap", "force_degrade", "done"]:
-        count = state.get("rag_loop_count", 0)
-        judgement_passed = state.get("rag_judgement_passed", False)
-        missing_entity = state.get("rag_missing_entity", "") # 提取判官给出的实体
-
-        if judgement_passed:
+    # ==== 检索评估中心：确定性置信度门控 ====
+    def route_after_confidence(state: RagInternalState) -> Literal["retry", "leap", "force_degrade", "done"]:
+        """
+        专利 S3 路由：
+          - high              → done（置信度通过）
+          - ambiguous + ΔE    → leap（BM25 确定性补召回）
+          - 无证据且未精读     → retry（让 Agent 再读一次）
+          - 其余              → force_degrade（局部总结）
+        """
+        if state.get("rag_judgement_passed"):
             return "done"
-        elif count >= 3:
-            return "force_degrade"
-        elif missing_entity:
-            return "leap"  # ⚡ 核心分流：只要有确实实体，立刻走系统级跃迁！
-        else:
-            return "retry"  # incorrect，或者 ambiguous但没提取出实体，打回让Agent重搜
+
+        cfg = settings.rag_fact_config
+        missing = state.get("missing_entities", []) or []
+        leap_count = state.get("leap_count", 0)
+        added = state.get("supplement_added_count", 1)
+
+        # 有缺失实体且还有补召回预算，并且上一轮确实拿到了新证据
+        if missing and leap_count < int(cfg.get("max_leap", 2)) and added > 0:
+            return "leap"
+
+        # 没有关键事实、也没有精读正文时，允许 Agent 重试精读
+        if (
+            not state.get("visited_nodes")
+            and not state.get("has_key_facts")
+            and not state.get("has_deep_read")
+            and state.get("rag_loop_count", 0)
+            < int(cfg.get("max_agent_retries", 1)) + 1
+        ):
+            return "retry"
+
+        return "force_degrade"
 
     rag_graph.add_conditional_edges(
         "grader",
-        check_grader_result,
+        route_after_confidence,
         {
             "retry": "rag_retrieve",
             "leap": "graph_leap",
             "force_degrade": "force_prompt",
-            "done": END
-        }
+            "done": END,
+        },
     )
 
-    rag_graph.add_edge("graph_leap", "rag_retrieve")
+    # 补召回后重新做置信度/实体差集检查，不再重跑 Agent，保证确定性
+    rag_graph.add_edge("graph_leap", "grader")
 
     rag_graph.add_edge("force_prompt", END)
 
@@ -79,16 +99,27 @@ async def rag_agent_node(state: AgentState, config: RunnableConfig) -> dict:
         initial_rag_state: RagInternalState = {
             "task_id": step_id,
             "query": task.get("description", ""),
+            "user_query": state.get("user_query", ""),
             "query_type": query_type,
             "enable_web_search": state.get("enable_web_search", False),
             "rag_loop_count": 0,
+            "leap_count": 0,
+            "supplement_added_count": 1,
             "visited_nodes": [],
             "rag_context": [],
             "rag_trajectory": [],
             "rag_judgement_passed": False,
             "rag_judgement_reason": "",
+            "rag_missing_entity": "",
+            "missing_entities": [],
+            "supplemented_node_ids": [],
+            "raw_dense_scores": {},
+            "confidence_score": 0.0,
+            "confidence_band": "",
+            "has_key_facts": False,
+            "has_deep_read": False,
             "is_knowledge_sufficient": False,
-            "rag_final_result": ""
+            "rag_final_result": "",
         }
         try:
             final_rag_state = await rag_subgraph_app.ainvoke(initial_rag_state, config=config)

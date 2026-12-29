@@ -1,136 +1,260 @@
-from langchain_core.tools import tool
+"""
+RAG Agent 工具层。
 
+按专利 S2/S3 调整：
+  - preview_docs 返回 parent 折叠时绑定的 H_facts；
+  - read_chunk 返回 V_llm 视图，并在读取叶子时回溯父节点摘要与 H_facts；
+  - maps_context 使用确定性 BM25 补召回；
+  - smart_search 保留同一套事实渲染。
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import List
+
+from langchain_core.tools import ToolException, tool
+from llama_index.core.schema import MetadataMode, NodeRelationship
+
+from server.knowledge_base.fact_schema import FactSlice, format_facts, parse_facts
 from server.knowledge_base.handler import kb_handler
+from server.pdf_rag.layer4_tools.pdf_tools import PDF_TOOLS
 
 
 # =====================================================================
-# 预览搜索 (带已读过滤与高光透传)
+# 展示辅助
 # =====================================================================
-@tool
-async def preview_docs(query: str, query_type: str = "mixed", visited_node_ids: list[str] = None) -> str:
-    """
-    【步骤 1：查阅目录与摘要】
-    当需要检索信息时，必须先调用此工具。
-    它只返回高度相关的文档片段的 Node_ID、标题和摘要，**绝对不包含具体正文**。
-    参数 query_type：系统已在提示中告知你本次检索的分辨率（macro/micro/mixed），请直接填入。
-    如果有系统提示的"已精读节点"，请将它们放入 visited_node_ids 列表中，系统会自动过滤。
-    """
-    print(f"\n   [Tool] 1. 预览搜索: '{query}' (分辨率: {query_type})")
-    visited = visited_node_ids or []
+def _summary(metadata: dict) -> str:
+    return str(
+        metadata.get("section_summary")
+        or metadata.get("summary")
+        or "无摘要"
+    )
+
+
+def _facts_block(facts: List[FactSlice]) -> str:
+    if not facts:
+        return ""
+    rendered = format_facts(facts)
+    return f"\n【关键事实（折叠前保留的原文证据）】\n{rendered}" if rendered else ""
+
+
+def _parent_facts(node) -> tuple[str, List[FactSlice]]:
+    """读取叶子的父节点宏观摘要与 H_facts。"""
+    parent_id = (node.metadata or {}).get("parent_id")
+    if not parent_id:
+        parent_rel = node.relationships.get(NodeRelationship.PARENT)
+        parent_id = parent_rel.node_id if parent_rel else ""
+
+    if not parent_id:
+        return "", []
 
     try:
-        nodes = kb_handler.retrieve_with_rerank(
+        # 优先取最近一次折叠时携带 H_facts 的父节点副本
+        parent = kb_handler.get_parent_copy(parent_id)
+        if parent is None:
+            if not kb_handler.index:
+                kb_handler.initialize()
+            parent = kb_handler.index.docstore.get_node(parent_id)
+    except Exception:
+        return [], []
+
+    if parent is None:
+        return "", []
+
+    summary = str(parent.metadata.get("section_summary") or "")
+    facts = parse_facts(parent.metadata.get("key_facts"))
+    return summary, facts
+
+
+# =====================================================================
+# 预览搜索
+# =====================================================================
+@tool
+async def preview_docs(
+    query: str,
+    query_type: str = "mixed",
+    visited_node_ids: list[str] = None,
+) -> str:
+    """
+    【步骤 1：查阅目录、摘要与关键事实】
+    当需要检索信息时，必须先调用此工具。
+    它返回高度相关片段的 Node_ID、标题、摘要，以及父节点折叠前绑定的
+    【关键事实】。关键事实来自原文，包含数字、单位、时间、地点、政策条件，
+    优先级高于摘要，禁止改写或省略。
+
+    参数 query_type：系统已在提示中告知本次检索分辨率（macro/micro/mixed），
+    请直接填入。visited_node_ids 用于过滤已精读节点。
+    """
+    print(f"\n   [Tool] 1. 预览搜索: '{query}' (分辨率: {query_type})")
+    visited = set(visited_node_ids or [])
+
+    try:
+        nodes = await asyncio.to_thread(
+            kb_handler.retrieve_with_rerank,
             query_str=query,
             top_k=20,
             rerank_top_n=10,
-            query_type=query_type
+            query_type=query_type,
         )
-
-        if not nodes:
-            return "未找到相关文档，请更换提示词。"
-
-        results = []
-        valid_count = 0
-
-        for node in nodes:
-            node_id = node.node_id
-
-            # 过滤已读节点
-            if node_id in visited:
-                continue
-
-            metadata = node.node.metadata
-            title = metadata.get('document_title', '未知文献')
-            summary = metadata.get('summary', '无摘要')
-
-            # 高光透传
-            bubbled_snippets = metadata.get('bubbled_snippets', '')
-            snippet_text = f"\n{bubbled_snippets}" if bubbled_snippets else ""
-
-            results.append(
-                f"--- 预览选项 {valid_count + 1} ---\n"
-                f"Node_ID: {node_id}\n"
-                f"标题: {title}\n"
-                f"摘要: {summary}{snippet_text}\n"
-            )
-
-            valid_count += 1
-            if valid_count >= 5:
-                break
-
-        threat_prompt = (
-            "\n\n【系统强制指令】：以上仅为高度浓缩的目录摘要，绝对不足以用来回答用户的具体问题！\n"
-            "你必须挑选出至少 2-3 个相关的 Node_ID，并立刻调用 `read_chunk` 工具获取完整正文。\n"
-            "如果企图直接用摘要敷衍回答或者只看 1 篇，你将被立刻熔断并判定为幻觉！"
-        )
-
-        return "\n".join(results) + threat_prompt
-
     except Exception as e:
         return f"预览失败: {e}"
 
+    if not nodes:
+        return "未找到相关文档，请更换提示词。"
+
+    results: List[str] = []
+    valid_count = 0
+
+    for node_with_score in nodes:
+        node = node_with_score.node
+        node_id = node.node_id
+        if node_id in visited:
+            continue
+
+        metadata = node.metadata or {}
+        title = metadata.get("document_title") or metadata.get("file_name") or "未知文献"
+        summary = _summary(metadata)
+        facts = parse_facts(metadata.get("key_facts"))
+        facts_text = _facts_block(facts)
+
+        # 兼容旧字段：如果没有结构化 H_facts，但有待透传片段，也展示出来
+        if not facts_text and metadata.get("bubbled_snippets"):
+            facts_text = f"\n【高光片段】\n{metadata.get('bubbled_snippets')}"
+
+        node_kind = "宏观父节点" if node.relationships.get(NodeRelationship.CHILD) else "叶子片段"
+        results.append(
+            f"--- 预览选项 {valid_count + 1} ---\n"
+            f"Node_ID: {node_id}\n"
+            f"节点类型: {node_kind}\n"
+            f"标题: {title}\n"
+            f"摘要: {summary}{facts_text}\n"
+        )
+
+        valid_count += 1
+        if valid_count >= 5:
+            break
+
+    if not results:
+        return "相关节点均已精读，请基于已有资料作答，或更换检索词。"
+
+    threat_prompt = (
+        "\n\n【系统强制指令】：以上仅为目录摘要与折叠前保留的关键事实。\n"
+        "1. 你必须挑选至少 2-3 个相关的 Node_ID，并立刻调用 `read_chunk` 获取完整正文。\n"
+        "2. 如果【关键事实】中已经出现数字、单位、时间、地点、政策条件，最终回答必须原样保留，"
+        "严禁改写成“大约”“若干”“通常”等模糊表述。\n"
+        "3. 如果企图只用摘要敷衍回答，你将被判官熔断并判定为幻觉！"
+    )
+
+    return "\n".join(results) + threat_prompt
+
+
 # =====================================================================
-# 2：精读正文 (带暗网传送门)
+# 精读正文
 # =====================================================================
 @tool
 async def read_chunk(node_id: str) -> str:
     """
     【步骤 2：精读正文】
-    在 preview_docs 提供了 Node_ID 后，调用此工具读取该片段的完整原汁原味的正文内容。
-    必须传入准确的 Node_ID 字符串。
+    在 preview_docs 提供 Node_ID 后，调用此工具读取该片段的 V_llm 视图。
+    如果传入的是叶子节点，会同时回溯其父节点的宏观摘要与折叠前绑定的
+    关键事实，防止父节点摘要替换导致底层事实丢失。
     """
     print(f"\n   [Tool] 2. 精读节点: '{node_id}'")
     try:
-        node = kb_handler.index.docstore.get_node(node_id)
-        content = node.get_content()
-        title = node.metadata.get('document_title', '未知文献')
-
-        keywords = node.metadata.get('excerpt_keywords', '暂无关联概念')
-
-        response = (
-            f"【文献溯源标志】：{title}\n"
-            f"【正文事实】：\n{content}\n\n"
-            f"【系统提示：图谱跃迁传送门】\n"
-            f"如果当前资料仍不足以完全回答问题，你可以调用 `maps_context` 工具，"
-            f"传入以下精确的关联词，进行跨越物理文档的维度跳跃搜索：\n"
-            f"可选关联实体：[{keywords}]"
-        )
-        return response
+        if not kb_handler.index:
+            kb_handler.initialize()
+        node = kb_handler.get_parent_copy(node_id)
+        if node is None:
+            node = kb_handler.index.docstore.get_node(node_id)
+        if node is None:
+            raise ToolException(f"读取失败: 未找到 Node_ID={node_id}")
+        raw_content = node.get_content(metadata_mode=MetadataMode.NONE)
+    except ToolException:
+        raise
     except Exception as e:
-        return f"读取失败: {e}"
+        raise ToolException(f"读取失败: {e}") from e
+
+    if not raw_content or not raw_content.strip():
+        raise ToolException(f"读取失败: Node_ID={node_id} 没有正文")
+
+    try:
+        content = node.get_content(metadata_mode=MetadataMode.LLM)
+    except Exception:
+        content = raw_content
+
+    metadata = node.metadata or {}
+    title = metadata.get("document_title") or metadata.get("file_name") or "未知文献"
+    keywords = metadata.get("excerpt_keywords", "暂无关联概念")
+
+    facts = parse_facts(metadata.get("key_facts"))
+    parent_summary = ""
+    if not facts:
+        parent_summary, facts = _parent_facts(node)
+
+    blocks = [
+        f"【文献溯源标志】：{title}",
+        f"【正文事实（V_llm）】：\n{content}",
+    ]
+
+    if parent_summary:
+        blocks.append(f"【父节点宏观摘要】：\n{parent_summary}")
+
+    if facts:
+        blocks.append(f"【关键事实绑定（H_facts）】：\n{format_facts(facts)}")
+
+    blocks.append(
+        "【系统提示：后续补召回】\n"
+        "如果当前资料仍不足以完全回答问题，系统会根据缺失实体自动执行 "
+        "BM25 确定性补召回，你无需手动调用额外工具。\n"
+        f"可选关联实体：[{keywords}]"
+    )
+
+    return "\n\n".join(blocks)
+
+
+read_chunk.handle_tool_error = True
+
 
 # =====================================================================
-# 图谱与物理扩展
+# 确定性补召回（供系统节点调用，不再直接暴露给 Agent）
 # =====================================================================
 def maps_context(entity: str) -> str:
     """
-    后台专用的图谱跃迁引擎。不再暴露给 Agent。
+    后台专用的实体补召回引擎。
+
+    对应专利 S33/S34：用缺失实体在全量非结构化库上做 BM25，
+    返回最高分的跨文档原文段落作为补充线索。
     """
-    # 直接bm25
-    print(f"\n   [System] 触发后台图谱跃迁: 正在跨界追踪实体 '{entity}'...")
-    try:
-        bm25_nodes = kb_handler.bm25_retriever.retrieve(entity)
-        if not bm25_nodes:
-            return f"跃迁失败：未能在全局图谱中找到 '{entity}' 的相关资料。"
+    print(f"\n   [System] 触发后台实体补召回: '{entity}'...")
+    results = kb_handler.supplement_by_entities(
+        entities=[entity],
+        top_k_per_entity=3,
+        max_total=3,
+    )
+    if not results:
+        return f"补召回失败：未能在全量数据库中找到包含 '{entity}' 的原文段落。"
 
-        results = []
-        for i, n in enumerate(bm25_nodes[:3]):
-            title = n.node.metadata.get('document_title', '未知文献')
-            results.append(
-                f"【跃迁补充资料 {i + 1}】来源于《{title}》\n"
-                f"【正文事实】：{n.node.get_content()[:800]}..."
-            )
-        return "\n\n".join(results)
-    except Exception as e:
-        return f"图谱跃迁异常: {e}"
+    parts: List[str] = []
+    for idx, item in enumerate(results, start=1):
+        parts.append(
+            f"【补召回资料 {idx}】来源《{item['source']}》 / Node_ID={item['node_id']}\n"
+            f"{item['content'][:1200]}"
+        )
+    return "\n\n".join(parts)
 
-RAG_TOOLS = [preview_docs, read_chunk]
+
+# 主链路固定使用 preview_docs + read_chunk：
+# preview_docs 内部走 handler 的稠密+BM25+RRF+折叠前事实绑定，
+# 与专利 S2 的确定性检索/折叠流程一致；smart_search 仅作为
+# 多路 Query 改写的实验开关，不进入默认 RAG_TOOLS。
+# PDF 专属工具与主知识库并行挂载：PDF 有独立索引和独立的
+# 页码/表格/图表溯源能力，Agent 根据问题类型选择工具。
+RAG_TOOLS = [preview_docs, read_chunk, *PDF_TOOLS]
 
 
 # =====================================================================
-# 增强版工具：smart_search（接入 Query Router，自动改写 + 多路检索）
+# 增强检索（保留 Query Router 能力，当前主链路未强制使用）
 # =====================================================================
-
 @tool
 async def smart_search(
     query: str,
@@ -139,21 +263,8 @@ async def smart_search(
 ) -> str:
     """
     【智能检索 — 带自动 Query 改写】
-    比 preview_docs 更强大的检索工具，自动识别查询类型并选择最优改写策略：
-
-    - 简单问题    → 直接规范化后单路检索
-    - 事实/条款   → HyDE（假设答案嵌入）+ 原始 query 双路
-    - 多角度问题  → 生成 3 个不同措辞变体，4 路并行 + RRF 合并
-    - 复杂/比较   → 拆解为子问题，各自检索后合并
-    - 背景/框架   → 宏观化 + HyDE + 原始 query，3 路检索
-
-    参数说明：
-    - query:          用户原始问题（不需要手动改写，系统自动处理）
-    - query_type:     "micro"（细节）/ "macro"（宏观）/ "mixed"（默认）
-    - force_strategy: 可选，强制指定策略（simple/factual/multi_angle/complex/background）
-
-    返回：多路检索合并后的最相关片段列表（含 Node_ID、标题、摘要）。
-    调用此工具后，必须用 read_chunk 读取正文。
+    自动识别查询类型并选择最优改写策略，多路检索后用 RRF 合并。
+    返回与 preview_docs 对齐的 Node_ID、摘要与关键事实。
     """
     print(f"\n   [Tool] smart_search: '{query}' (type={query_type})")
 
@@ -177,21 +288,21 @@ async def smart_search(
     if not merged_nodes:
         return "未找到相关文档，请更换提示词。"
 
-    # 构建返回结果（格式与 preview_docs 一致）
-    results = []
-    for i, node in enumerate(merged_nodes[:6]):
-        metadata = node.node.metadata
-        title = metadata.get("document_title", "未知文献")
-        summary = metadata.get("section_summary", metadata.get("summary", "无摘要"))
-
-        bubbled = metadata.get("bubbled_snippets", "")
-        snippet_text = f"\n{bubbled}" if bubbled else ""
+    results: List[str] = []
+    for i, node_with_score in enumerate(merged_nodes[:6]):
+        node = node_with_score.node if hasattr(node_with_score, "node") else node_with_score
+        metadata = node.metadata or {}
+        title = metadata.get("document_title") or metadata.get("file_name") or "未知文献"
+        summary = _summary(metadata)
+        facts_text = _facts_block(parse_facts(metadata.get("key_facts")))
+        if not facts_text and metadata.get("bubbled_snippets"):
+            facts_text = f"\n【高光片段】\n{metadata.get('bubbled_snippets')}"
 
         results.append(
             f"--- 结果 {i + 1} ---\n"
             f"Node_ID: {node.node_id}\n"
             f"标题: {title}\n"
-            f"摘要: {summary}{snippet_text}\n"
+            f"摘要: {summary}{facts_text}\n"
         )
 
     strategy_info = (
@@ -201,12 +312,11 @@ async def smart_search(
     )
 
     threat_prompt = (
-        "\n\n【系统强制指令】以上仅为摘要，必须选择至少 2-3 个相关 Node_ID "
-        "并立刻调用 read_chunk 工具获取完整正文后再回答！"
+        "\n\n【系统强制指令】以上仅为摘要与关键事实，必须选择至少 2-3 个相关 Node_ID "
+        "并立刻调用 read_chunk 获取完整正文后再回答！"
     )
 
     return "\n".join(results) + strategy_info + threat_prompt
 
 
-# 增强版工具集（包含 smart_search）
-RAG_TOOLS_ENHANCED = [smart_search, read_chunk]
+RAG_TOOLS_ENHANCED = [smart_search, read_chunk, *PDF_TOOLS]

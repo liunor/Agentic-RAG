@@ -131,6 +131,58 @@ python main.py --mode chat
 - **Planner (全局规划器)**: `planner_llm`
 - **PDF Multimodal (多模态图表理解)**: `pdf_vision`
 
+### 预训练 NER（可选）
+
+默认使用规则 + 可选 jieba 词性，避免无意下载大模型。要接入预训练 NER：
+
+```bash
+# spaCy
+pip install spacy && python -m spacy download zh_core_web_sm
+export NER_BACKEND=spacy
+export NER_SPACY_MODEL=zh_core_web_sm
+
+# 或 Transformers
+pip install transformers torch
+export NER_BACKEND=transformers
+export NER_HF_MODEL=ckiplab/bert-base-chinese-ner
+```
+
+`NER_BACKEND=auto` 时只有显式设置 `NER_SPACY_MODEL` / `NER_HF_MODEL` 才会加载；加载失败自动回退规则/jieba。
+
+### 专利事实保留参数（S2/S3）
+
+`configs/model_config.yaml` 的 `rag_fact_retention` 控制：
+
+- `merge_mode` / `merge_threshold` / `merge_ratio`：父节点折叠阈值；
+- `fold_replacement`：折叠后是否用“父摘要 + H_facts”替换叶子（默认开启，符合专利 S24）；
+- `rrf_k0`：稠密 + 稀疏 RRF 平滑常数；
+- `rerank_preserve_membership`：重排是否只改顺序、不改变 RRF 命中集（默认 true，专利 S23 口径）；
+- `top_k_facts` / `alpha` / `beta`：折叠前关键事实句抽取与打分；
+- `lambda_conf` / `tau_low` / `tau_high`：置信度 `Mean - λ·Var` 与模糊区间；
+- `max_leap` / `max_context_chars`：确定性补召回预算与死锁熔断；
+- `supplement_cross_doc_only`：严格跨文档补召回（默认 true；false 时优先跨文档、可回退同文档）；
+- `bm25_k1` / `bm25_b`：补召回 BM25 的专利公式参数；
+- `include_pdf_in_confidence`：PDF 证据是否并入 S31 置信度（默认否，保持主层级树口径）。
+- `use_smart_search`：是否额外挂载 Query Router 的五策略增强检索（默认关闭，保持专利确定性主链路）。
+
+双视角掩码或事实抽取规则修改后，必须重建索引（旧向量不会回溯重算）：
+
+```bash
+python main.py --mode ingest --force
+```
+
+主 RAG 链路默认使用 `preview_docs + read_chunk`，内部执行“稠密 + BM25 + RRF + 折叠前事实绑定”的确定性流程；`smart_search` 保留为多路 Query 改写的实验开关，不进入默认工具集。PDF 专属工具（`search_pdf / read_page / extract_table / analyze_chart / quote_source`）已挂载到同一 RAG Agent；PDF 原文 chunk 的向量分数与关键事实也会并入同一套置信度/补召回链路。
+
+RAG 子图以 **Planner 子任务** 为检索、事实评分、置信度和实体差集的统一口径；多子任务时各自补自己的缺失实体，最终 Synthesizer 再按用户原始问题汇总。
+
+启用事实保留专项评测：
+
+```bash
+python -m tests.rag_eval.run_eval --fact
+# 对比压缩效果：mixed（父+叶子） vs compressed（只留折叠父节点）
+python -m tests.rag_eval.run_eval --fact --query-type compressed
+```
+
 ---
 
 ## 🤝 贡献指南
