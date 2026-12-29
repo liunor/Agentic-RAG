@@ -5,6 +5,23 @@
       <template #side>
         <FaSidePanel title="本次问答" class="patent-side">
           <div class="patent-dialog">
+            <div class="session-bar">
+              <ElSelect
+                v-model="sessionId"
+                size="small"
+                class="flex-1"
+                placeholder="选择制度检索会话"
+                @change="pickSession"
+              >
+                <ElOption
+                  v-for="s in sessions"
+                  :key="s.session_id"
+                  :label="s.title || s.session_id"
+                  :value="s.session_id"
+                />
+              </ElSelect>
+              <ElButton size="small" @click="refreshSessions">刷新</ElButton>
+            </div>
             <p v-if="pending || current" class="question">
               {{ pending ? sent : current?.question }}
             </p>
@@ -54,7 +71,9 @@
                 :disabled="!question.trim()"
                 >开始问答</ElButton
               >
-              <div class="mt-2 text-sm text-g-500">每次提问独立检索</div>
+              <div class="mt-2 text-sm text-g-500">
+                提问会追加到所选制度检索会话；未选择时自动新建
+              </div>
               <ElAlert
                 v-if="error"
                 class="mt-2"
@@ -85,7 +104,7 @@
             type="info"
             :closable="false"
             show-icon
-            title="本页与「制度检索」共用同一个 RAG 智能体；这里额外记录每次问答的检索、折叠、事实保留与补召回参数，且不写入制度检索的会话历史。"
+            title="本页与「制度检索」共用同一套会话：提问会写入所选会话，回答在制度检索中同样可见；右侧展示这次回答的检索、折叠、事实保留与补召回过程。"
           />
           <FaEmptyState
             v-if="pending || !current"
@@ -95,7 +114,7 @@
           <ElAlert
             v-else-if="!current.traced"
             type="warning"
-            title="未收到追踪，请检查本机 PATENT_TRACE_ENABLED=1"
+            title="这次回答没有采集到过程（旧会话可能没有保存），重新提问一次即可。"
             :closable="false"
             show-icon
           />
@@ -418,12 +437,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import FaWorkbench from "@/components/containers/fa-workbench/index.vue";
 import FaSidePanel from "@/components/containers/fa-side-panel/index.vue";
 import FaEmptyState from "@/components/display/fa-empty-state/index.vue";
 import FoldComparison from "./FoldComparison.vue";
-import { current, ask, pending, bands, type Candidate } from "../patent";
+import {
+  current,
+  ask,
+  pending,
+  bands,
+  sessions,
+  sessionId,
+  refreshSessions,
+  loadSession,
+  type Candidate,
+} from "../patent";
 
 const question = ref(""),
   sent = ref(""),
@@ -449,11 +478,27 @@ async function submit() {
   error.value = "";
   sent.value = question.value.trim();
   try {
-    await ask(sent.value);
+    const result = await ask(sent.value, sessionId.value);
+    sessionId.value = result.sessionId;
   } catch (e) {
     error.value = e instanceof Error ? e.message : "请求失败";
   }
 }
+async function pickSession(id: string) {
+  if (!id) return;
+  error.value = "";
+  try {
+    await loadSession(id);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : "会话加载失败";
+  }
+}
+onMounted(async () => {
+  await refreshSessions();
+  if (!current.value && sessions.value.length) {
+    await pickSession(sessions.value[0].session_id);
+  }
+});
 const events = computed(() => current.value?.events ?? []);
 const generation = computed(() => events.value.find((e) => e.stage === "generation"));
 const evidence = computed(() => generation.value?.items ?? []);
@@ -537,6 +582,11 @@ function position(value: number, score: number) {
   flex-direction: column;
   gap: 12px;
   overflow-wrap: anywhere;
+}
+.session-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .patent-dialog p.question {
   background: var(--el-color-primary-light-9);

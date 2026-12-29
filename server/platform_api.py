@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from configs.settings import BASE_DIR, settings
+from server.patent_trace import current_trace
 
 router = APIRouter()
 DB_PATH = BASE_DIR / "storage" / "platform.sqlite3"
@@ -331,10 +332,20 @@ async def regulation_stream(session_id: str, body: StreamRequest, request: Reque
         now = datetime.now(timezone.utc).isoformat()
         user_message = {"id": secrets.token_hex(8), "role": "user", "content": body.question, "status": "completed", "citations": [], "attachments": [], "degraded": False, "created_time": now}
         yield "event: status\ndata: " + json.dumps({"stage": "retrieving", "detail": "正在连接石榴知识检索"}, ensure_ascii=False) + "\n\n"
+        trace_events: list[dict[str, Any]] = []
+        elapsed_ms = 0
         try:
-            answer = await _agent_answer(request, body.question, session_id)
-            assistant_message = {"id": secrets.token_hex(8), "role": "assistant", "content": answer, "status": "completed", "citations": [], "attachments": [], "degraded": False, "created_time": datetime.now(timezone.utc).isoformat()}
+            trace_token = current_trace.set(trace_events)
+            started = time.perf_counter()
+            try:
+                answer = await _agent_answer(request, body.question, session_id)
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+            finally:
+                current_trace.reset(trace_token)
+            assistant_message = {"id": secrets.token_hex(8), "role": "assistant", "content": answer, "status": "completed", "citations": [], "attachments": [], "degraded": False, "created_time": datetime.now(timezone.utc).isoformat(), "elapsed_ms": elapsed_ms, "trace": trace_events}
             yield "event: delta\ndata: " + json.dumps({"text": answer}, ensure_ascii=False) + "\n\n"
+            if trace_events:
+                yield "event: patent_trace\ndata: " + json.dumps({"events": trace_events}, ensure_ascii=False) + "\n\n"
             messages = json.loads(row["messages"] or "[]") + [user_message, assistant_message]
             updated = datetime.now(timezone.utc).isoformat()
             title = row["title"]

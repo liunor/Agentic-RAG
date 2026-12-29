@@ -99,7 +99,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2">
             <span class="font-semibold">在线运行</span>
-            <ElTag effect="plain">{{ runs.length }} 次问答</ElTag>
+            <ElTag effect="plain">{{ liveRuns.length }} 次问答</ElTag>
           </div>
           <ElButton type="primary" @click="openTrace()">发起问答</ElButton>
         </div>
@@ -110,11 +110,11 @@
         type="info"
         :closable="false"
         show-icon
-        title="记录仅保留在当前页面会话，刷新后清空。置信度及预算裁剪按判定轮次统计，耗时包含网络传输。"
+        title="运行记录仅保留在当前页面会话，刷新后清空；从过程页加载的历史会话不会计入在线统计。置信度及预算裁剪按判定轮次统计，耗时包含网络传输。"
       />
 
       <FaEmptyState
-        v-if="!runs.length"
+        v-if="!liveRuns.length"
         icon="ri:chat-history-line"
         title="还没有运行记录"
         description="到「单次问答过程」输入一个文旅问题，运行结束后这里会汇总置信度、补召回与耗时。"
@@ -148,7 +148,7 @@
           >
         </div>
 
-        <ElTable :data="runs" empty-text="暂无记录，可发起一次问答">
+        <ElTable :data="liveRuns" empty-text="暂无记录，可发起一次问答">
           <ElTableColumn prop="question" label="问题" min-width="180" show-overflow-tooltip />
           <ElTableColumn label="各轮置信度" min-width="150">
             <template #default="{ row }">
@@ -247,7 +247,8 @@ const offlineStats = computed(() =>
   }))
 );
 
-const events = computed(() => runs.value.flatMap((r) => r.events));
+const liveRuns = computed(() => runs.value.filter((run) => !run.historical));
+const events = computed(() => liveRuns.value.flatMap((r) => r.events));
 const gates = computed(() => events.value.filter((e) => e.stage === "gate"));
 
 const bandTypes: Record<string, "success" | "warning" | "danger"> = {
@@ -257,10 +258,10 @@ const bandTypes: Record<string, "success" | "warning" | "danger"> = {
 };
 
 const onlineStats = computed(() => {
-  const traced = runs.value.some((r) => r.traced);
+  const traced = liveRuns.value.some((r) => r.traced);
   const confidence = avg(gates.value.map((e) => e.score));
   const removed = avg(gates.value.map((e) => e.removed));
-  const elapsed = avg(runs.value.map((r) => r.elapsed));
+  const elapsed = avg(liveRuns.value.map((r) => r.elapsed));
   return [
     {
       label: "平均置信度",
